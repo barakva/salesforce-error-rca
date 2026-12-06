@@ -229,11 +229,12 @@ def time_anchor(parsed, tz, locale=None):
     s = (parsed.get("start_time_local") or "").strip()
     if not s:
         return None, "no time anchor", None
-    if not (tz and ZoneInfo):
+    if not tz:
         return None, "no time anchor: the start time is local, and the running user's time zone is unknown", None
     try:
-        zone = ZoneInfo(tz)
-    except (ZoneInfoNotFoundError, ValueError):
+        # UTC and GMT need no time zone database (Windows Python ships without one).
+        zone = dt.timezone.utc if tz in ("UTC", "GMT", "Etc/UTC", "Etc/GMT") else ZoneInfo(tz)
+    except (ZoneInfoNotFoundError, ValueError, TypeError):
         return None, ("no time anchor: time zone %s is unknown to this Python (on Windows: pip install tzdata), "
                       "so the local start time can't be converted. Pass --time-utc." % tz), None
     if locale:

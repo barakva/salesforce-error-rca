@@ -46,7 +46,7 @@ It is **read-only**. It never runs DML, deploys, activates a flow or executes Ap
 ## Requirements
 
 - [Claude Code](https://code.claude.com), or another agent that can run shell commands and load Agent Skills
-- Python 3.9+ (standard library only)
+- Python 3.9+ (standard library only). On Windows, also `pip install tzdata`: Windows Python has no time zone database, and the skill needs it to read the local start time in Flow emails.
 - [Salesforce CLI](https://developer.salesforce.com/tools/salesforcecli) (`sf`), logged in to the org where the error happened (`sf org login web --alias prod`)
 - A user who can read the records involved. Typically also **View Setup and Configuration** (flow metadata) and **API Enabled**. Some checks need more: `LoginHistory` needs **Manage Users**. A check that fails is reported as a gap, never fatal.
 
