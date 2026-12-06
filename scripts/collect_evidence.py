@@ -12,6 +12,10 @@ Usage:
   collect_evidence.py --target-org <alias> --flow-api <ApiName> --element <Element> --code <CODE> \\
                       [--object <Object>] [--user-id 005...] [--time-utc <ISO>] [--record-id <Id>]
 
+  # a user's own description (parse_error_email.py gives kind=user_report): add who and when, and
+  # the script finds the user's failure in FlowInterview:
+  collect_evidence.py parsed.json --target-org <alias> --user "Dana Smith" --time-utc <ISO> [--record-id <Id>]
+
 Without --target-org the sf CLI's default org is used, and the output names it. The script stops
 (exit 3) when the pasted text names a different org than the target, because evidence from the
 wrong org is silently wrong (every record looks "rolled back"). Pass --allow-org-mismatch to override.
@@ -28,7 +32,7 @@ import subprocess
 import sys
 import threading
 from email.utils import parsedate_to_datetime
-from collections import Counter
+from collections import Counter, OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 
 try:
@@ -539,20 +543,24 @@ def element_summary(e):
     return {k: v for k, v in out.items() if v not in (None, [], "")}
 
 
-def check_validation_rules(org, message):
-    """Active validation rules whose error message matches the error text, with their formulas."""
-    norm = lambda s: re.sub(r"[\s.]+$", "", " ".join((s or "").split())).lower()
-    message = re.sub(r"^.*?first error:\s*[A-Z_]+,\s*", "", message or "", flags=re.S)  # Apex DmlException
-    message = re.sub(r":\s*\[[\w\s,]*\]\s*$", "", message)  # the trailing ": [Field, ...]"
-    want = norm(message)
-    if not want:
+def check_validation_rules(org, messages, record_object=None):
+    """Active validation rules whose error message matches the error text (or any of several candidate texts,
+    for a user's description), with their formulas."""
+    norm = lambda s: re.sub(r"[\s.]+$", "", " ".join((s or "").split())).lower()  # noqa: E731
+
+    def clean(m):
+        m = re.sub(r"^.*?first error:\s*[A-Z_]+,\s*", "", m or "", flags=re.S)  # Apex DmlException
+        return norm(re.sub(r":\s*\[[\w\s,]*\]\s*$", "", m))  # the trailing ": [Field, ...]"
+    wants = [w for w in (clean(m) for m in ([messages] if isinstance(messages, str) else messages or [])) if w]
+    if not wants:
         return None
     rows = sf_query(org, "SELECT Id, ValidationName, EntityDefinition.QualifiedApiName, ErrorMessage FROM ValidationRule "
                          "WHERE Active = true", tooling=True)
     # Exact match first. Containment (the error text adds a prefix or the field name) only for messages long enough
     # not to match by accident: a rule whose message is "Required" would otherwise match everything.
-    exact = [r for r in rows if norm(r.get("ErrorMessage")) == want]
-    hits = exact or [r for r in rows if len(norm(r.get("ErrorMessage"))) >= 20 and norm(r["ErrorMessage"]) in want]
+    exact = [r for r in rows if norm(r.get("ErrorMessage")) in wants]
+    hits = exact or [r for r in rows if len(norm(r.get("ErrorMessage"))) >= 20
+                     and any(norm(r["ErrorMessage"]) in w for w in wants)]
     out = []
     for r in hits[:3]:
         md = sf_query(org, "SELECT Metadata FROM ValidationRule WHERE Id = '%s'" % r["Id"], tooling=True)
@@ -560,9 +568,224 @@ def check_validation_rules(org, message):
         out.append({"name": r["ValidationName"], "object": (r.get("EntityDefinition") or {}).get("QualifiedApiName"),
                     "error_message": r["ErrorMessage"], "formula": m.get("errorConditionFormula"),
                     "error_field": m.get("errorDisplayField")})
+        if record_object:
+            out[-1]["same_object_as_record"] = out[-1]["object"] == record_object
     return {"active_rules_checked": len(rows), "matches": out,
             "note": None if out else "No active rule has this message: a managed package, a trigger's addError, or a "
                                      "rule changed since the error."}
+
+
+USER_FAILURE_LIMIT = 500
+PLACEHOLDER_CODES = ("USER_REPORTED", "FLOW_UNHANDLED_FAULT", "UNCLASSIFIED")
+
+
+def resolve_user(org, who):
+    """--user: an Id, a username, an email or a full name. Returns exactly one user, or the candidates. A name can
+    belong to several users: the single active one wins; otherwise nothing is guessed."""
+    who = (who or "").strip()
+    cols = "SELECT Id, Name, Username, IsActive FROM User WHERE "
+    if safe_id(who, "005"):
+        r, how = sf_query(org, cols + "Id = '%s'" % who), "Id"
+    elif "@" in who:
+        r, how = sf_query(org, cols + "Username = '%s' LIMIT 20" % q(who)), "Username"
+        if not r:
+            r, how = sf_query(org, cols + "Email = '%s' LIMIT 20" % q(who)), "Email"
+    else:
+        r, how = sf_query(org, cols + "Name = '%s' LIMIT 20" % q(who)), "Name"
+    active = [u for u in r if u.get("IsActive")]
+    one = r if len(r) == 1 else active if len(active) == 1 else []
+    if one:
+        return {"id": one[0]["Id"], "name": one[0]["Name"], "matched_on": how,
+                "note": None if len(r) == 1 else "%d users have this %s; the only active one was taken." % (len(r), how)}
+    return {"resolved": False, "query": who, "matched_on": how,
+            "candidates": [{"id": u["Id"], "name": u["Name"], "username": u["Username"], "active": u["IsActive"]}
+                           for u in r],
+            "note": ("No user has this %s. Check the spelling, or pass the user's Id or username." % how if not r else
+                     "%d users match: re-run with the right user's Id or username." % len(r))}
+
+
+def _norm_msg(s):
+    return " ".join((s or "").lower().split()).rstrip(". ")
+
+
+def _msg_match(wants, msg):
+    """True / False when both sides have a message; None when either side has none."""
+    m = _norm_msg(msg)
+    wants = [w for w in (_norm_msg(x) for x in wants or []) if len(w) >= 8]
+    if not wants or len(m) < 8:
+        return None
+    return any(w in m or m in w for w in wants)
+
+
+def check_user_failures(org, uid, t, minutes, messages=None, code=None, record_object_label=None, screen_fault=False,
+                        user_text=None):
+    """For a user's report: the FlowInterview errors around the reported time (by that user, if known), resolved to
+    flow API names through FlowVersionView. Picks one failure only when the user is known and the failure agrees
+    with what the user reported (message, code, object). `messages` are the message texts taken from the report: a
+    failure with another message is out. `user_text` is the user's own words: containing a failure's message counts
+    for it, not containing it counts against nothing."""
+    lo, hi = t - dt.timedelta(minutes=minutes), t + dt.timedelta(minutes=minutes)
+    where = "InterviewStatus = 'Error' AND CreatedDate >= %s AND CreatedDate <= %s" % (iso(lo), iso(hi))
+    if uid:
+        where += " AND CreatedById = '%s'" % uid
+    r = sf_query(org, "SELECT FlowVersionViewId, InterviewLabel, CurrentElement, CreatedDate, CreatedById, "
+                      "CreatedBy.Name, Error FROM FlowInterview WHERE %s ORDER BY CreatedDate DESC LIMIT %d"
+                 % (where, USER_FAILURE_LIMIT))
+    truncated = len(r) >= USER_FAILURE_LIMIT
+    r = list(reversed(r))  # oldest first
+    out = {"window_utc": [iso(lo), iso(hi)], "user_id": uid or "any user", "failures": [],
+           "caveat": "Found by user and time, not by record: FlowInterview does not store the record Id. Confirm "
+                     "the record with the user, or from the interview label if the flow puts the record in it."}
+    if truncated:
+        out["truncated"] = ("More than %d flow errors in the window: only the latest %d were read. Narrow "
+                            "--report-window-min." % (USER_FAILURE_LIMIT, USER_FAILURE_LIMIT))
+    if not r:
+        out["note"] = ("No flow error in this window%s. The failure may be Apex (not in FlowInterview), a validation "
+                       "rule on a direct edit (no flow involved), an access problem, older than about 2 weeks, or at "
+                       "another time." % (" for this user" if uid else ""))
+        return out
+    vids = sorted({x["FlowVersionViewId"] for x in r if safe_id(x.get("FlowVersionViewId"))})
+    versions = {v["DurableId"][:15]: v for v in sf_query(
+        org, "SELECT DurableId, FlowDefinitionViewId, Label, VersionNumber FROM FlowVersionView WHERE DurableId IN (%s)"
+        % ",".join("'%s'" % v for v in vids))} if vids else {}
+    dids = sorted({v["FlowDefinitionViewId"] for v in versions.values() if safe_id(v.get("FlowDefinitionViewId"))})
+    defs = {d["DurableId"][:15]: d for d in sf_query(
+        org, "SELECT DurableId, ApiName, ProcessType, TriggerObjectOrEventLabel FROM FlowDefinitionView "
+             "WHERE DurableId IN (%s)" % ",".join("'%s'" % d for d in dids))} if dids else {}
+    want_code = code if code and code not in PLACEHOLDER_CODES else None
+    groups = OrderedDict()
+    for x in r:
+        v = versions.get((x.get("FlowVersionViewId") or "")[:15]) or {}
+        d = defs.get((v.get("FlowDefinitionViewId") or "")[:15]) or {}
+        c, msg = parse_error_email.find_exception(x.get("Error") or "")
+        key = (d.get("ApiName"), x.get("CurrentElement"), c)
+        g = groups.setdefault(key, {"flow_api_name": key[0], "flow_label": v.get("Label"),
+                                    "flow_version": v.get("VersionNumber"), "process_type": d.get("ProcessType"),
+                                    "trigger_object": d.get("TriggerObjectOrEventLabel"), "element": key[1],
+                                    "code": c, "message": msg, "users": Counter(), "_rows": []})
+        if not g["message"] and msg:
+            g["message"] = msg
+        g["users"][(x.get("CreatedBy") or {}).get("Name")] += 1
+        g["_rows"].append({"label": x["InterviewLabel"], "element": x["CurrentElement"], "created": x["CreatedDate"],
+                           "user_id": x.get("CreatedById"), "user": (x.get("CreatedBy") or {}).get("Name"),
+                           "code": c})
+    out["failures"] = fails = list(groups.values())
+    for g in fails:
+        g.update(count=len(g["_rows"]), first=g["_rows"][0]["created"], last=g["_rows"][-1]["created"],
+                 users=dict(g["users"]))
+        mm = _msg_match(messages, g["message"])
+        if mm is not True and user_text and _msg_match([g["message"]], user_text):
+            mm = True  # the user's own words quote the failure's message
+        g["match"] = {
+            "message": mm,
+            "code": (g["code"].startswith(want_code) or want_code in (g["message"] or ""))
+            if want_code and g["code"] else None,
+            "object": (g["trigger_object"] == record_object_label)
+            if record_object_label and g["trigger_object"] else None}
+        if not g["flow_api_name"]:
+            g["note"] = ("Flow version not resolved: it may be deleted. Find the flow in Setup from the interview "
+                         "label %r." % g["_rows"][0].get("label"))
+    # A failure that contradicts the report (another message or code) is out.
+    elig = [g for g in fails if g["match"]["message"] is not False and g["match"]["code"] is not False
+            and g["flow_api_name"]]
+    basis = None
+    positive = [g for g in elig if g["match"]["message"] or g["match"]["code"]]
+    screens = [g for g in elig if g.get("process_type") == "Flow"]
+    if len(positive) == 1:
+        pick = positive[0]
+        basis = "the %s matches what the user reported" % (
+            "message" if pick["match"]["message"] else "error code")
+    elif not positive and screen_fault and len(screens) == 1:
+        pick, basis = screens[0], "the only screen-flow failure of this user in the window"
+    elif not positive and len(fails) == 1 and len(elig) == 1 and elig[0]["match"]["object"] is not False:
+        pick, basis = elig[0], "the only flow failure of this user in the window"
+    else:
+        pick = None
+    if pick and not uid:
+        out["note"] = ("A failure fits, but the user is unknown: these are any user's failures. Re-run with --user "
+                       "before trusting it.")
+        out["candidate"] = fails.index(pick)
+    elif pick and truncated:
+        out["note"] = "Not picked: the window was truncated. Narrow --report-window-min."
+        out["candidate"] = fails.index(pick)
+    elif pick:
+        out["picked"], out["pick_basis"] = fails.index(pick), basis
+        if pick["match"]["object"] is False:
+            out["pick_caveat"] = ("This flow runs on %s, not on the record's object (%s): the user's save started "
+                                  "automation that wrote a %s record." % (pick["trigger_object"], record_object_label,
+                                                                          pick["trigger_object"]))
+    elif not elig and any(not g["flow_api_name"] for g in fails):
+        out["note"] = ("Not picked: a failure's flow version could not be resolved (see its note). Identify the flow "
+                       "from the interview label, then re-run with --flow-api.")
+    elif not elig:
+        out["note"] = ("None of the %d flow failure(s) in the window matches what the user reported (message or "
+                       "code): the error may be a validation rule on a direct edit, Apex, an access problem, or at "
+                       "another time. Ask the user for the exact message." % len(fails))
+    elif len(fails) > 1:
+        out["note"] = ("%d different flow failures in the window, and the report does not single one out: ask the "
+                       "user which one they saw (the exact message, or the time), then re-run with a narrower "
+                       "--time-utc / --report-window-min." % len(fails))
+    else:
+        out["note"] = ("One flow failure in the window, but it runs on another object than the user's record and "
+                       "nothing in the report confirms it. Ask the user for the exact message.")
+    return out
+
+
+def check_user_access(org, uid, obj, rid):
+    """For an access error: what the user's profile and permission sets grant on the object, and their access to
+    the record. Your own describe runs as you, not as them."""
+    out = {}
+    asg = sf_query(org, "SELECT PermissionSet.Label, PermissionSet.IsOwnedByProfile, PermissionSet.HasActivationRequired, "
+                        "PermissionSetGroup.MasterLabel, PermissionSetGroup.Status FROM PermissionSetAssignment "
+                        "WHERE AssigneeId = '%s'" % uid)
+    flags = []
+    for x in asg:
+        ps, psg = x.get("PermissionSet") or {}, x.get("PermissionSetGroup") or {}
+        if ps.get("HasActivationRequired"):
+            flags.append("Permission set %r needs session activation: it grants nothing until the user activates it."
+                         % ps.get("Label"))
+        if psg.get("Status") and psg["Status"] != "Updated":
+            flags.append("Permission set group %r has status %s: its permissions may not be recalculated yet."
+                         % (psg.get("MasterLabel"), psg["Status"]))
+    if flags:
+        out["assignment_flags"] = flags
+    if obj:
+        r = sf_query(org, "SELECT Parent.Label, Parent.IsOwnedByProfile, Parent.Profile.Name, PermissionsRead, "
+                          "PermissionsCreate, PermissionsEdit, PermissionsDelete, PermissionsViewAllRecords, "
+                          "PermissionsModifyAllRecords FROM ObjectPermissions WHERE SobjectType = '%s' AND ParentId IN "
+                          "(SELECT PermissionSetId FROM PermissionSetAssignment WHERE AssigneeId = '%s')" % (obj, uid))
+        if not r and not sf_query(org, "SELECT Id FROM ObjectPermissions WHERE SobjectType = '%s' LIMIT 1" % obj):
+            out["object_permissions"] = (
+                "No ObjectPermissions rows exist for %s in this org: its access is not set per object (for example "
+                "Task, Event, opportunity products or User follow the parent record or other settings)." % obj)
+        else:
+            grants = {}
+            for x in r:
+                par = x.get("Parent") or {}
+                src = "profile %s" % ((par.get("Profile") or {}).get("Name") or "?") if par.get("IsOwnedByProfile") \
+                    else par.get("Label")
+                for perm in ("Read", "Create", "Edit", "Delete", "ViewAllRecords", "ModifyAllRecords"):
+                    if x.get("Permissions" + perm):
+                        grants.setdefault(perm, []).append(src)
+            out["object_permissions"] = {perm: grants.get(perm) or "NOT GRANTED" for perm in
+                                         ("Read", "Create", "Edit", "Delete", "ViewAllRecords", "ModifyAllRecords")}
+        u = sf_query(org, "SELECT UserType FROM User WHERE Id = '%s'" % uid)
+        utype = u[0].get("UserType") if u else None
+        sm = sf_query(org, "SELECT InternalSharingModel, ExternalSharingModel FROM EntityDefinition "
+                           "WHERE QualifiedApiName = '%s'" % obj)
+        if sm:
+            out["org_wide_default"] = sm[0]["InternalSharingModel"]
+            if utype and utype != "Standard":
+                out["org_wide_default_external"] = sm[0].get("ExternalSharingModel")
+                out["user_type"] = utype
+    if rid:
+        r = sf_query(org, "SELECT RecordId, HasReadAccess, HasEditAccess, HasDeleteAccess, MaxAccessLevel FROM "
+                          "UserRecordAccess WHERE UserId = '%s' AND RecordId = '%s'" % (uid, rid))
+        out["record_access"] = {k: v for k, v in (r[0] if r else {}).items() if k != "attributes"} or "no row"
+    out["note"] = ("Object permissions come from the profile and permission sets (including permission set groups). "
+                   "Record access adds the sharing model, role hierarchy, sharing rules and teams. Field-level security "
+                   "is not covered here: check FieldPermissions for the field the user named.")
+    return out
 
 
 def check_apex_triggers(org, objects):
@@ -819,6 +1042,9 @@ def main():
     m.add_argument("--code")
     m.add_argument("--object", help="trigger object API name")
     m.add_argument("--user-id")
+    m.add_argument("--user", help="the user: Id, username or full name (for a user's report)")
+    m.add_argument("--report-window-min", type=int, default=60,
+                   help="for a user's report: search their flow errors this many minutes around --time-utc")
     m.add_argument("--time-utc", help="time of the failure, ISO (FlowInterview.CreatedDate)")
     m.add_argument("--record-id", help="trigger record Id. Not the parent Id named in a lock or duplicate error")
     a = ap.parse_args()
@@ -829,6 +1055,8 @@ def main():
         ap.error("give a parsed JSON file, or --flow-api with the options above")
     if isinstance(p, list) or "groups" in p:
         sys.exit("Pass the JSON of one signature (parse_error_email.py FILE), not a list.")
+    if a.user and not a.user_id and safe_id(a.user, "005"):
+        a.user_id, a.user = a.user, None
     if a.parsed:  # facts the paste lacks (an Apex email has no time) can be supplied by the caller
         for key, val in (("received_utc", a.time_utc), ("running_user_id", a.user_id),
                          ("trigger_record_id", a.record_id), ("trigger_object", a.object)):
@@ -864,6 +1092,59 @@ def main():
 
     ev["registry"] = registry.lookup(p.get("signature") or "")
 
+    # ---- phase 0b: a user's report names no flow: find their failure from who and when ----
+    report_rows = []
+    screen_fault = p.get("kind") == "ui_message" and not p.get("flow_label")
+    is_report = p.get("kind") == "user_report" or screen_fault
+    user_unresolved = False
+    if a.user:
+        found = safe(lambda: resolve_user(org, a.user), errors, "user_lookup")
+        if found and found.get("id"):
+            p["running_user_id"] = found["id"]
+            if found.get("note"):
+                ev["user_lookup"] = found
+        else:
+            user_unresolved = True
+            ev["user_lookup"] = found or ("The user lookup failed: see check_errors.user_lookup. No failure search "
+                                          "was run.")
+    if is_report:
+        uid0 = safe_id(p.get("running_user_id"), "005")
+        t0 = safe(lambda: parse_time(a.time_utc), errors, "time") if a.time_utc else None
+        if t0 and not user_unresolved:
+            rid0 = safe_id(p.get("trigger_record_id"))
+            rec_label = None
+            if rid0 or p.get("trigger_object"):
+                rec_label = (safe(lambda: resolve_object(org, p.get("trigger_object"), rid0), errors,
+                                  "record_object") or (None, None))[1]
+            # The parser falls back to the user's whole text as error_message when nothing is quoted: those are
+            # the user's words, not Salesforce's message, so they may count for a failure but never against one.
+            own_words = " ".join((p.get("user_text") or "").split())[:300]
+            wants = [w for w in [p.get("error_message")] + (p.get("message_candidates") or [])
+                     if w and " ".join(w.split()) != own_words]
+            uf = safe(lambda: check_user_failures(
+                org, uid0, t0, a.report_window_min, wants, p.get("exception_code"), rec_label, screen_fault,
+                p.get("user_text")), errors, "user_failures")
+            if uf:
+                if uf.get("picked") is not None:
+                    g = uf["failures"][uf["picked"]]
+                    report_rows = g["_rows"]
+                    p.update(flow_api_name=g["flow_api_name"], flow_label=g["flow_label"], error_element=g["element"],
+                             flow_version=str(g["flow_version"]) if g.get("flow_version") else None)
+                    if g.get("code") and g["code"] != "UNCLASSIFIED":
+                        # The org's record of the failure beats the user's retelling (kept in user_text).
+                        p["exception_code"] = g["code"]
+                        if g.get("message"):
+                            p["error_message"] = g["message"]
+                for g in uf["failures"]:
+                    g.pop("_rows", None)
+                ev["user_failures"] = uf
+        todo = [x for x, ok in (("the user (--user: Id, username or full name)", uid0 and not user_unresolved),
+                                ("roughly when (--time-utc)", t0 or p.get("access_issue")),
+                                ("the record (--record-id, or its URL in the paste)", p.get("trigger_record_id")))
+                if not ok]
+        if todo:
+            ev["user_report_todo"] = "Ask the user for: " + "; ".join(todo) + "."
+
     # ---- phase 1: identity of the flow / code, the object and the user ----
     if p.get("kind") in ("fault_alert", "ui_message") and not p.get("flow_api_name") and p.get("flow_label"):
         res = safe(lambda: resolve_flow_api(org, p["flow_label"]), errors, "resolve_flow") or {}
@@ -894,8 +1175,17 @@ def main():
     if apex is not None:
         ev["apex"] = apex
         trig_obj = next((x.get("trigger_object") for x in apex if x.get("trigger_object")), None)
+        if not trig_obj and not obj and p.get("apex_trigger") and NAME_RE.fullmatch(p["apex_trigger"]):
+            # The on-screen trigger message names the trigger but no record: the trigger knows its object.
+            r = safe(lambda: sf_query(org, "SELECT TableEnumOrId FROM ApexTrigger WHERE Name = '%s'" % p["apex_trigger"]),
+                     errors, "trigger_object") or []
+            trig_obj = r[0]["TableEnumOrId"] if len(r) == 1 else None
+        if trig_obj and trig_obj.startswith("01I"):  # a custom object's Id
+            r = safe(lambda: sf_query(org, "SELECT QualifiedApiName FROM EntityDefinition WHERE DurableId = '%s'"
+                                           % trig_obj[:15]), errors, "trigger_object") or []
+            trig_obj = r[0]["QualifiedApiName"] if r else None
         if trig_obj and not obj:
-            obj = trig_obj if not trig_obj.startswith("01I") else None
+            obj = trig_obj
     if obj and not obj_label:
         res = safe(lambda: object_by_name(org, obj), errors, "object_label")
         if res and res[0]:
@@ -950,12 +1240,16 @@ def main():
     own = own_rows(first.get("interview_label") or p.get("interview_label"), uid)
     anchor_kind = None
     time_inferred = False
-    if own and not a.time_utc:
+    if report_rows:
+        own = report_rows  # the user's own failures, found from who and when: they beat the reported time
+    if own and (not a.time_utc or report_rows):
         p["received_utc"] = own[0]["created"]
         anchor_kind = "precise" if len(own) == 1 else "rows"
         if len(own) > 1:
-            ev["time_anchor_note"] = ("%d FlowInterview rows share this interview's label and user (labels have minute "
-                                      "precision): the failure is one of them, between %s and %s."
+            ev["time_anchor_note"] = (("The user failed %d times in the window with this flow, element and code: the "
+                                       "reported failure is one of them, between %s and %s." if report_rows else
+                                       "%d FlowInterview rows share this interview's label and user (labels have "
+                                       "minute precision): the failure is one of them, between %s and %s.")
                                       % (len(own), own[0]["created"], own[-1]["created"]))
     if rows and (not uid or not (p.get("received_utc") or p.get("start_time_local"))):
         last = rows[-1]
@@ -971,9 +1265,12 @@ def main():
     t, how, kind = safe(lambda: time_anchor(p, (user or {}).get("tz"), (user or {}).get("locale")), errors,
                         "time") or (None, "error", None)
     if anchor_kind == "precise":
-        how = "FlowInterview.CreatedDate of the pasted interview (exact to the second)"
+        how = ("FlowInterview.CreatedDate of the user's failure, found by user and time (exact to the second)"
+               if report_rows else "FlowInterview.CreatedDate of the pasted interview (exact to the second)")
     elif anchor_kind == "rows":
-        how = "FlowInterview.CreatedDate of one of %d rows with this interview's label and user" % len(own)
+        how = ("FlowInterview.CreatedDate of one of %d failures of this user in the window" % len(own)
+               if report_rows else
+               "FlowInterview.CreatedDate of one of %d rows with this interview's label and user" % len(own))
     elif a.time_utc:
         anchor_kind, how = "approx", "--time-utc given by the caller"
     elif time_inferred and t:
@@ -1014,9 +1311,14 @@ def main():
                 jobs["same_weakness_flows"] = ex.submit(
                     safe, lambda: check_same_weakness(org, obj_label, obj, p.get("flow_api_name")), errors, "same_weakness")
         code = p.get("dml_status_code") or p.get("exception_code")
-        if code == "FIELD_CUSTOM_VALIDATION_EXCEPTION" and p.get("error_message"):
-            jobs["validation_rules"] = ex.submit(safe, lambda: check_validation_rules(org, p["error_message"]),
+        texts = [p.get("error_message")] + (p.get("message_candidates") or [])
+        if p.get("kind") == "user_report" and p.get("exception_code") == "USER_REPORTED":
+            texts.append(p.get("user_text"))  # a rule shown straight to the user carries no exception code
+        if (code == "FIELD_CUSTOM_VALIDATION_EXCEPTION" or p.get("exception_code") == "USER_REPORTED") and any(texts):
+            jobs["validation_rules"] = ex.submit(safe, lambda: check_validation_rules(org, [x for x in texts if x], obj),
                                                  errors, "validation_rules")
+        if p.get("access_issue") and uid:
+            jobs["user_access"] = ex.submit(safe, lambda: check_user_access(org, uid, obj, rid), errors, "user_access")
         tgt_obj = (flow.get("failing_element") or {}).get("target_object")
         if obj or tgt_obj:
             jobs["apex_triggers"] = ex.submit(safe, lambda: check_apex_triggers(org, [obj, tgt_obj]), errors,
@@ -1053,7 +1355,7 @@ def main():
         ev["fault_alert_note"] = ("The fault path caught this error: the triggering record SAVED. The loss is the failing "
                                   "element's work only (a missing child record or field stamp). FlowInterview keeps no "
                                   "Error row for handled faults.")
-    if p.get("kind") == "ui_message" and p.get("flow_api_name") and p.get("error_element"):
+    if p.get("kind") in ("ui_message", "user_report") and p.get("flow_api_name") and p.get("error_element"):
         ev["resolved_signature"] = "%s|%s|%s" % (p["flow_api_name"], p["error_element"], p.get("exception_code"))
     if ev.get("resolved_signature") and not (ev.get("registry") or {}).get("found"):
         ev["registry"] = registry.lookup(ev["resolved_signature"])

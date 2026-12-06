@@ -11,6 +11,7 @@ Keep the section order. Keep the `Signature:` line exact: it is how a later run,
 **Occurrences:** <n failed interviews> (<first UTC> → <last UTC>) · **Users:** <names> · **Org:** <org name> (<production|sandbox>)
 **Source:** <flow API name> v<active version> · **Element:** <element> (<type>)   ← for Apex: class/trigger + line
 **Status:** New | Known (registry: <status>) | Regression of <link>   · **Confidence:** high | medium | low
+**Reported by:** <user, what they said, when>   ← only for a user's report
 
 ## Bottom line
 2–3 plain sentences: what happened, why, and what it cost (lost saves? wrong values? noise only?).

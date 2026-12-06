@@ -1,6 +1,6 @@
 ---
 name: sf-error-rca
-description: "Root-cause analysis for Salesforce runtime errors from pasted text: a Flow error email ('An Error Occurred with Your ... Flow'), an Apex exception email, the 'We can't save this record because the ... process failed' message a user sees, or a fault-path alert. Runs read-only sf CLI queries to prove what happened (was the save lost? who or what was writing? which flow version?) and writes an RCA with an evidence chain and a ranked fix. Keeps a known-error registry so repeats are recognized and fixes verified. Use it whenever someone pastes such an error or a record-save exception code (UNABLE_TO_LOCK_ROW, FIELD_CUSTOM_VALIDATION_EXCEPTION, INACTIVE_OWNER_OR_USER, System.NullPointerException...) or asks why a flow or trigger failed, or whether the fix for a known error worked, even without saying RCA. Not for deployment, SOQL syntax, CLI or login errors. Never changes the org."
+description: "Root-cause analysis for Salesforce runtime errors from pasted text: a Flow error email ('An Error Occurred with Your ... Flow'), an Apex exception email, the 'We can't save this record because the ... process failed' message a user sees, a fault-path alert, or a user's own description of an error they got. Runs read-only sf CLI queries to prove what happened (was the save lost? who or what was writing? which flow version?) and writes an RCA with an evidence chain and a ranked fix. Keeps a known-error registry so repeats are recognized and fixes verified. Use it whenever someone pastes such an error or a record-save exception code (UNABLE_TO_LOCK_ROW, FIELD_CUSTOM_VALIDATION_EXCEPTION, INACTIVE_OWNER_OR_USER, System.NullPointerException...) or asks why a flow or trigger failed, or whether the fix for a known error worked, even without saying RCA. Not for deployment, SOQL syntax, CLI or login errors. Never changes the org."
 ---
 
 # Salesforce Error → Root Cause → Suggested Fix
@@ -29,10 +29,39 @@ This gives the **signature** `<flow API name or Apex entry>|<element>|<EXCEPTION
 - Several messages pasted together are grouped by signature and org. `other_signatures` lists the rest. Handle each group separately (`--signature "<sig>"`, plus `--org-id <id>` when `mixed_orgs_note` says the paste spans orgs: each org needs its own evidence run against its own alias).
 - `kind`:
   - `flow` and `apex`: full emails. Everything needed is there. An Apex email with `wrapped_flow_label` means the Apex DML fired that flow and the **flow** failed (`dml_status_code` is the flow's error, `dml_wrapper_code` the wrapper): investigate the flow too (`collect_evidence.py --flow-api …`, or ask for its error email).
-  - `ui_message`: no record, user or time. The evidence script infers them from `FlowInterview`. Ask the user which record and when, if they know.
+  - `apex` with `source_channel: "ui"`: the trigger error as the user saw it on screen. No user, org or time: ask, and pass them in Step 3.
+  - `ui_message`: no record, user or time. The evidence script infers them from `FlowInterview`. Ask the user which record and when, if they know. A screen flow's "An unhandled fault has occurred in this flow" is also a `ui_message`, with no flow label (`FLOW_UNHANDLED_FAULT`): handle it like a user report (below).
+  - `user_report`: a user's own description. See "A user's report" below before Step 2.
   - `fault_alert`: the flow's own fault path caught the error. The record **saved**, and only the failing element's work is missing.
-  - `unknown` / `UNCLASSIFIED`: read the text yourself and pick the closest playbook.
 - A screenshot: type the visible text into the file and parse it anyway.
+- `user_note`: what the user wrote around a pasted message ("Dana says she got this when closing the deal"). Use it as context.
+
+### A user's report
+
+When a user tells you what happened in their own words ("I tried to close this deal and got an error"), the paste parses as `user_report`, with the record Id or Lightning URL, the quoted message (`error_message`, `message_candidates`) and `access_issue` when the words say they lack access. The signature is a placeholder (`?|?|USER_REPORTED`) until Step 3 finds the failure.
+
+1. **Get four facts** before Step 3. Ask only for the ones missing (`user_report_todo` in the evidence lists them):
+   - **who**: the user's Id, username or full name (`--user`). A name that fits several users is not guessed: `user_lookup` lists the candidates, and nothing is searched until you pass the right one
+   - **which record**: its URL or Id (`--record-id`), if the paste has none
+   - **roughly when**: convert it to UTC (`--time-utc`). "About an hour ago" is fine: the search window is ±60 minutes (`--report-window-min`). An access complaint needs no time
+   - **the exact message**, or a screenshot typed out. A user's paraphrase matches less reliably.
+2. **Run Step 3** with those flags. With who and when, the script searches that user's `FlowInterview` errors in the window, resolves each one to its flow, and returns `user_failures`. Each failure has `match` (message, code, object: true, false, or null when unknown). It picks one (`picked`, with `pick_basis`) only when the user is known and:
+   - exactly one failure matches the reported message or code, and none contradicts it, or
+   - for a screen flow's fault screen, exactly one screen-flow failure is in the window, or
+   - exactly one failure is in the window, and nothing in the report contradicts it.
+
+   Then the flow, element, code, message and exact failure time come from that failure (the user's words stay in `user_text`), and the rest of the evidence runs as for an error email. Use `resolved_signature` for the registry. Say in the report that the failure was **found by user and time, not by record** (`caveat`): `FlowInterview` does not store the record Id. A `pick_caveat` means the flow runs on another object than the user's record: the user's save started automation that failed there.
+3. **None picked**: `note` says why. Several failures: show the user the candidates (time, flow, message) and ask which one they saw, then re-run with a narrower time. One failure that doesn't match: ask for the exact message. Without `--user`, a fitting failure is only a `candidate` (it may be another user's). `truncated`: narrow `--report-window-min`.
+4. **No failure found**: the cause is not a flow, or not in that window. In order:
+   - `validation_rules` matched the user's words: a validation rule. `same_object_as_record: true` means the user's own edit hit it directly, with no flow involved. `false` means automation (a flow or Apex) wrote that other record, and its `FlowInterview` row may be purged or the writer may be Apex: check `apex_triggers` and the flows on the user's object.
+   - The user saw an Apex trigger error: ask for the exact on-screen text, and parse that (`apex`, `source_channel: "ui"`).
+   - `access_issue` is true: read `user_access` (object permissions by profile and permission set, org-wide default, and the user's access to the record), then the INSUFFICIENT_ACCESS playbook.
+   - Otherwise: the time is off, or the failure is older than about 2 weeks. Ask again.
+5. **Registry**: never record the placeholder `?|?|<CODE>`, because it would lump unrelated errors into one row (`registry.py upsert` refuses it). Use `resolved_signature`, or for a cause without a flow or Apex entry:
+   - a validation rule on a direct edit: `VR:<Object>.<RuleName>|-|FIELD_CUSTOM_VALIDATION_EXCEPTION`
+   - an access problem: `ACCESS:<Object>|-|INSUFFICIENT_ACCESS`
+
+   If the cause stays unknown, write the run log only.
 
 ## Step 2: Is this a known error?
 
@@ -41,7 +70,7 @@ python3 $S/registry.py lookup "<signature>"
 ```
 | Registry | What to do |
 |---|---|
-| not found | Full RCA. For a `ui_message` or `fault_alert`, the label-only signature may miss: use `registry` and `already_counted` from the Step 3 evidence, which looks up the `resolved_signature` again. |
+| not found | Full RCA. For a `ui_message`, `fault_alert` or `user_report`, the parsed signature may miss: use `registry` and `already_counted` from the Step 3 evidence, which looks up the `resolved_signature` again. |
 | **Open** | Run Step 3 anyway (it's cheap) and read `already_counted`. **true**: the failures are already recorded. Write no report. Tell the user, and link the earlier report. Mention only genuinely new facts. **false**: check that the new failures fit the registered root cause (same users or integration, same parent record). If they fit, write a short "New occurrences" report (see the template). If they don't fit, do a full RCA and say what differs. |
 | **Fixed** / **Verified** | The error came back after a fix: a **Regression**. Do the full RCA and name the earlier report and fix in the first line. |
 | **Regression** | Full RCA. Focus on why the previous fix didn't hold. |
@@ -51,7 +80,7 @@ python3 $S/registry.py lookup "<signature>"
 ```bash
 python3 $S/collect_evidence.py <tmp>/parsed.json --target-org <alias> > <tmp>/evidence.json
 ```
-Add what the paste lacks and the user knows: `--time-utc <ISO>` (Apex emails carry no time: ask when the email arrived), `--record-id <Id>` and `--object <Object>` (a UI message names no record), `--user-id 005…`. Without a time, the login, activity and history checks are skipped (`time_anchor_todo`).
+Add what the paste lacks and the user knows: `--time-utc <ISO>` (Apex emails carry no time: ask when the email arrived), `--record-id <Id>` and `--object <Object>` (a UI message names no record), `--user <Id, username or full name>`. Without a time, the login, activity and history checks are skipped (`time_anchor_todo`).
 
 It runs about 20 read-only queries in parallel (a few seconds) and returns:
 
@@ -62,6 +91,8 @@ It runs about 20 read-only queries in parallel (a few seconds) and returns:
 | `trigger_record.edit_verdict`, `trigger_record_history` | For an existing record: did the edit that fired the flow save, or did a retry save later? Read `edit_verdict_caveat` when present: on an async or scheduled path the save had already committed. Not given for a `fault_alert` (the record saved). |
 | `other_interview_records` | The same check for the other interviews in a bulk email (`exists` / `deleted` / `rolled_back` for a create, `missing` otherwise), with `edit_verdicts` per record for an update. |
 | `running_user`, `time_anchor_utc`, `time_anchor_source` | Who ran it, and when, in UTC. The source sets how precise the verdicts can be: the interview's own `FlowInterview` row is exact; an email's received time only bounds the failure from above. |
+| `user_failures`, `user_report_todo`, `user_lookup` | For a user's report: the flow errors in the window around `--time-utc` (by that user when known), each with flow, element, code, message, times and `match`, plus `picked` and `pick_basis` when one fits. `user_report_todo` names the facts still missing. `user_lookup` appears when `--user` matched no user, or several. |
+| `user_access` | For an access complaint: object permissions with the profile or permission set that grants each one (or a note that the object has no per-object permissions, like Task), the org-wide default (and the external one for portal users), `UserRecordAccess` for the record, and `assignment_flags` (permission sets that need session activation, groups not yet recalculated). Field-level security is not included. |
 | `resolved_element`, `element_note` | For a UI message or fault alert: the failing element, taken from `FlowInterview.CurrentElement` when it exists, else guessed from the metadata. Read the note when they disagree. |
 | `logins` | An integration app, an API login, or no browser login near the error means bulk, parallel, or sync writes. The user named in the email may not have been at the keyboard. |
 | `activity_in_window.*.max_same_second` | 2 or more means concurrent writes. |

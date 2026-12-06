@@ -98,7 +98,8 @@ Run every query in this file with `--target-org <alias>`: the same org as the St
 **Meaning:** The running user lacks object, field or record access, or the field isn't writeable (formula, system, or locked after insert).
 **Evidence:** Check whether the flow runs in user or system context (`flow.run_in_mode`). Then:
 - **INSUFFICIENT_ACCESS_ON_CROSS_REFERENCE_ENTITY**, the most common one: the problem is usually the **referenced** record, not the running user. Typical case: the flow sets `OwnerId` to a user who can't read the object or the parent record, or links to a record the new owner can't see. Check the target user's access to the object and to the parent.
-- Other codes: check the running user's permission sets and profile (`FieldPermissions`, `ObjectPermissions`). `sf sobject describe` runs as **you**, not as them.
+- Other codes, and a user's "Insufficient Privileges": read `user_access` in the evidence (object permissions by source, org-wide default, `UserRecordAccess` on the record). For a field, check `FieldPermissions`. `sf sobject describe` runs as **you**, not as them.
+- Record access missing while object permissions are there: the cause is sharing (org-wide default, role hierarchy, sharing rules, teams), not permissions. Find who owns the record and how others normally get access.
 **Usual fixes:** Grant the access through a permission set; or remove the write to a non-writeable field. Record-triggered flows already run in system context. For screen and autolaunched flows, "System Context Without Sharing" lets the running user reach every record: prefer "With Sharing", and get a security review first.
 
 ---

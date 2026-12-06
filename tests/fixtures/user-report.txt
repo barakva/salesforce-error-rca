@@ -1,0 +1,1 @@
+Hi, I tried to close this deal as Closed Won about an hour ago and got an error saying "Industry is required for direct customers." https://example.lightning.force.com/lightning/r/Opportunity/006fj00000RNwVCAA1/view

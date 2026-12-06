@@ -122,9 +122,9 @@ class OtherShapesTest(unittest.TestCase):
         self.assertEqual((d["trigger_object_label"], d["trigger_record_id"]), ("Opportunity", "006fj00000RNwVCAA1"))
         self.assertEqual(d["error_record_ids"], ["001fj00002M5zDFAAZ"])
 
-    def test_unknown_text_is_kept_not_dropped(self):
+    def test_unrecognized_text_is_a_user_report_not_dropped(self):
         d = p.parse(p.load_text("Something went wrong, please try again later."))
-        self.assertEqual((d["kind"], d["exception_code"]), ("unknown", "UNCLASSIFIED"))
+        self.assertEqual((d["kind"], d["exception_code"]), ("user_report", "USER_REPORTED"))
         self.assertIn("Something went wrong", d["error_message"])
 
 
@@ -223,6 +223,123 @@ class ReviewRegressionTest(unittest.TestCase):
     def test_record_prior_marks_an_update_run(self):
         self.assertTrue(parse_file("flow-validation-email.txt")["record_prior"])
         self.assertFalse(parse_file("flow-null-email.txt")["record_prior"])
+
+
+
+class ReviewV02RegressionTest(unittest.TestCase):
+    """Cases a critical review of 0.2.0 found: each one once gave a wrong signature, record, user or message."""
+
+    def test_email_pasted_with_its_bare_subject_line_stays_a_flow_email(self):
+        text = 'Sandbox: An Error Occurred with Your "Opportunity | Closed Won | Update Account" Flow\nInbox\n\n' + \
+            read("flow-validation-email.txt")
+        d = p.parse(p.load_text(text))
+        self.assertEqual(d["kind"], "flow")
+        self.assertEqual(d["signature"], p.parse(p.load_text(read("flow-validation-email.txt")))["signature"])
+
+    def test_forwarded_email_keeps_its_signature(self):
+        body = read("flow-validation-email.txt")
+        text = ("---------- Forwarded message ---------\nFrom: Salesforce <noreply@example.com>\n"
+                "Date: Thu, Dec 3, 2026 at 7:57 PM\nSubject: An Error Occurred with Your Flow\n"
+                "To: <admin@example.com>\n\n" + body)
+        self.assertEqual(p.parse(p.load_text(text))["signature"], p.parse(p.load_text(body))["signature"])
+
+    def test_trigger_inside_a_queueable_dml_keeps_the_queueable_as_entry(self):
+        d = p.parse(p.load_text(
+            "Apex script unhandled exception by user/organization: 005000000000001/00D000000000001\n\n"
+            "Failed to process Queueable job for class 'AccountSync' for job ID 707000000000001.\n\n"
+            "caused by: System.DmlException: Update failed. First exception on row 0 with id 001000000000001AAA; "
+            "first error: CANNOT_INSERT_UPDATE_ACTIVATE_ENTITY, AccountTrigger: execution of AfterUpdate caused by: "
+            "System.NullPointerException: Attempt to de-reference a null object: Class.AccountHandler.run: line 4, "
+            "column 1: []\n\nClass.AccountSync.execute: line 12, column 1\n"))
+        self.assertEqual((d["kind"], d["apex_entry"]), ("apex", "AccountSync"))
+        self.assertNotEqual(d.get("source_channel"), "ui")
+
+    def test_queueable_without_user_line_is_not_an_on_screen_error(self):
+        d = p.parse(p.load_text(
+            "Failed to process Queueable job for class 'AccountSync' for job ID 707000000000001.\n\n"
+            "caused by: System.DmlException: Update failed. First exception on row 0 with id 001000000000001AAA; "
+            "first error: FIELD_CUSTOM_VALIDATION_EXCEPTION, Industry is required.: [Industry]\n\n"
+            "Class.AccountSync.execute: line 12, column 1\n"))
+        self.assertEqual(d["kind"], "apex")
+        self.assertNotEqual(d.get("source_channel"), "ui")
+
+    def test_curly_and_single_quotes_give_the_message(self):
+        for text in ("Hi, I can\u2019t close this deal, it\u2019s been failing. The error says \u201cIndustry is "
+                     "required for direct customers.\u201d on 006fj00000RNwVCAA1",
+                     "I got an error saying 'Industry is required for direct customers.' when closing "
+                     "006fj00000RNwVCAA1"):
+            d = p.parse(p.load_text(text))
+            self.assertEqual(d["error_message"], "Industry is required for direct customers.", text)
+            self.assertEqual(d["trigger_record_id"], "006fj00000RNwVCAA1")
+
+    def test_id_like_words_are_not_records(self):
+        d = p.parse(p.load_text("Closing the Q3Renewal2026Promo deal for AcmeCorp2026Q4 failed with an error "
+                                "saying Industry is required for direct customers."))
+        self.assertIsNone(d["trigger_record_id"])
+        self.assertEqual(d["error_message"], "Industry is required for direct customers.")
+
+    def test_cross_reference_id_is_not_the_reporter_and_not_an_access_flag(self):
+        d = p.parse(p.load_text('Dana says: when I change the owner I get "insufficient access rights on '
+                                'cross-reference id: 005fj00000TuReM"'))
+        self.assertIsNone(d["running_user_id"])
+        self.assertFalse(d["access_issue"])
+
+    def test_bare_code_typed_by_a_user(self):
+        d = p.parse(p.load_text("It said INSUFFICIENT_ACCESS_ON_CROSS_REFERENCE_ENTITY, insufficient access rights "
+                                "on cross-reference id"))
+        self.assertEqual(d["exception_code"], "INSUFFICIENT_ACCESS_ON_CROSS_REFERENCE_ENTITY")
+        self.assertEqual(d["error_message"], "insufficient access rights on cross-reference id")
+
+    def test_admin_note_before_a_ui_message_gives_the_record(self):
+        d = p.parse(p.load_text("Dana got this on 006fj00000RNwVCAA1 at 18:00 UTC:\n\n" + read("flow-validation-ui-message.txt")))
+        self.assertEqual(d["kind"], "ui_message")
+        self.assertEqual(d["trigger_record_id"], "006fj00000RNwVCAA1")
+
+    def test_invalid_18_char_checksum_is_not_an_id(self):
+        self.assertTrue(p.valid_sf_id("006fj00000RNwVCAA1"))
+        self.assertFalse(p.valid_sf_id("006fj00000RNwVCAAA"))
+        self.assertTrue(p.valid_sf_id("006fj00000RNwVC"))
+
+
+class UserReportTest(unittest.TestCase):
+    """What users send: their own words, the trigger message they see, a screen flow's fault screen."""
+
+    def test_user_description_yields_record_message_and_no_fake_flow(self):
+        d = parse_file("user-report.txt")
+        self.assertEqual((d["kind"], d["exception_code"]), ("user_report", "USER_REPORTED"))
+        self.assertEqual((d["trigger_object"], d["trigger_record_id"]), ("Opportunity", "006fj00000RNwVCAA1"))
+        self.assertEqual(d["error_message"], "Industry is required for direct customers.")
+        self.assertIsNone(d["flow_api_name"])
+        self.assertFalse(d["access_issue"])
+
+    def test_access_wording_is_flagged(self):
+        d = p.parse(p.load_text('Dana: I can\'t open 006fj00000RNwVCAA1, it says "Insufficient Privileges"'))
+        self.assertEqual((d["exception_code"], d["access_issue"]), ("INSUFFICIENT_ACCESS", True))
+        self.assertEqual(d["trigger_record_id"], "006fj00000RNwVCAA1")
+
+    def test_a_user_id_is_not_taken_for_the_record(self):
+        d = p.parse(p.load_text("User 005fj00000Tqgs5 got an error on 006fj00000RNwVCAA1"))
+        self.assertEqual((d["running_user_id"], d["trigger_record_id"]), ("005fj00000Tqgs5", "006fj00000RNwVCAA1"))
+
+    def test_on_screen_trigger_error_is_apex(self):
+        d = parse_file("apex-ui-message.txt")
+        self.assertEqual((d["kind"], d["source_channel"]), ("apex", "ui"))
+        self.assertEqual(d["apex_trigger"], "RcaDemoContactTrigger")
+        self.assertEqual(d["trigger_event"], "BeforeInsert")
+        self.assertEqual(d["error_message"], "Attempt to de-reference a null object")
+        self.assertEqual(d["stack_top"], "Class.RcaDemoContactHandler.stamp: line 7, column 1")
+        self.assertIsNone(d["org_id"])
+
+    def test_screen_flow_fault(self):
+        d = parse_file("screen-flow-fault.txt")
+        self.assertEqual((d["kind"], d["exception_code"], d["flow_label"]), ("ui_message", "FLOW_UNHANDLED_FAULT", None))
+
+    def test_users_note_before_a_message_is_kept_as_context(self):
+        d = p.parse(p.load_text("Dana says she got this when closing the deal:\n\n" + read("flow-validation-ui-message.txt")))
+        self.assertEqual(d["kind"], "ui_message")
+        self.assertEqual(d["pasted_message_count"], 1)
+        self.assertIn("Dana says", d["user_note"])
+        self.assertEqual(d["other_signatures"], [])
 
 
 if __name__ == "__main__":

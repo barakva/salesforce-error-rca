@@ -1,0 +1,3 @@
+Error: Invalid Data.
+Review all error messages below to correct your data.
+Apex trigger RcaDemoContactTrigger caused an unexpected exception, contact your administrator: RcaDemoContactTrigger: execution of BeforeInsert caused by: System.NullPointerException: Attempt to de-reference a null object: Class.RcaDemoContactHandler.stamp: line 7, column 1

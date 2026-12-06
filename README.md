@@ -60,6 +60,11 @@ sf org login web --alias prod
 | Apex exception email | `Apex script unhandled trigger exception by user/organization: …` |
 | The message a user sees (or its screenshot, typed out) | `We can't save this record because the "…" process failed …` |
 | A flow's own fault-path alert | `Flow: …` / `Error: …` |
+| The Apex trigger error a user sees on screen | `Apex trigger X caused an unexpected exception …` |
+| A screen flow's fault screen | `An unhandled fault has occurred in this flow` |
+| **A user's own description** | *"I tried to close this deal and got an error saying …"* |
+
+For a user's description, the skill asks for what it needs: who, which record, roughly when, and the exact message. From who and when, it finds the user's failures in `FlowInterview`. It picks one only when it matches what the user reported, then resolves it to the flow, the element and the exact time. For an access complaint, it checks the user's object permissions and record access instead.
 
 ## What it checks
 

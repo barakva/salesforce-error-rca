@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: user-report-closed-won
+expected_outcome: |
+  From a user's own description (no error email), the run asks for or uses who and when, finds the user's failure in FlowInterview, names the flow RCA_Demo_Opp_Closed_Won_Update_Account and its Update_Account_to_Customer element, ties it to the validation rule RCA_Demo_Customer_Needs_Industry, and says the Closed Won edit did not save.

@@ -1,7 +1,7 @@
 {
   "name": "salesforce-error-rca",
-  "version": "0.1.0",
-  "description": "Root-cause analysis for Salesforce errors: paste a Flow or Apex error email, or the message a user saw, and get a proven root cause and a ranked, suggested fix. Read-only.",
+  "version": "0.2.0",
+  "description": "Root-cause analysis for Salesforce errors: paste a Flow or Apex error email, the message a user saw, or a user's own description, and get a proven root cause and a ranked, suggested fix. Read-only.",
   "author": {
     "name": "Barak Vanunu"
   },

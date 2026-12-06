@@ -4,15 +4,20 @@
 Recognized shapes (paste the whole message; HTML or plain text both work):
   flow         "An Error Occurred with Your "<label>" Flow" emails, including BULK emails that
                report several failed interviews (one block per interview).
-  apex         "Apex script unhandled (trigger) exception by user/organization: ..." emails.
+  apex         "Apex script unhandled (trigger) exception by user/organization: ..." emails, and the
+               trigger error a user sees on save ("Apex trigger X caused an unexpected exception ..." or
+               "X: execution of BeforeInsert caused by: ..."): source_channel="ui", no user, org or time.
   ui_message   The Lightning message a user sees on save: "We can't save this record because the
                "<label>" process failed. Give your Salesforce admin these details. ..." (often a
-               screenshot: type the text into a file).
+               screenshot: type the text into a file). Also a screen flow's "An unhandled fault has
+               occurred in this flow" (no flow label: the evidence script finds the flow from user + time).
   fault_alert  A custom alert sent by a flow's own fault path, in the format this skill recommends:
                lines "Flow: <label>", "Flow API Name: <api name>", "Element: <element>",
                "<Object>: <record Id>", "Error: <fault message>". The record
                SAVED (the fault path caught the error); only the failing element's work is missing.
-Anything else comes back as kind="unknown" with the first characters, so nothing is dropped silently.
+  user_report  Anything else: a user's own description ("I tried to close this opp and got an error saying
+               ..."). Record Ids and Lightning record URLs, quoted error text, an exception code and access
+               wording are extracted. The evidence script finds the failure from the user and the time.
 
 Several messages pasted together are split and grouped by signature. The output describes the
 largest group (grouped by signature and org); "other_signatures" lists the rest. Re-run with --signature
@@ -154,6 +159,15 @@ def _no_code_error(zone):
     return None, None
 
 
+def valid_sf_id(i):
+    """An 18-character Id carries a checksum of its first 15; words that only look like Ids fail it."""
+    if len(i) == 15:
+        return True
+    abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZ012345"
+    return len(i) == 18 and i[15:] == "".join(
+        abc[sum(1 << j for j, c in enumerate(i[k * 5:k * 5 + 5]) if "A" <= c <= "Z")] for k in range(3))
+
+
 def ids_in(text):
     """Salesforce Ids in free text: 15/18 chars mixing digits and letters (not an UPPER_CASE code)."""
     return sorted({i for i in re.findall(SF_ID, text or "")
@@ -223,14 +237,20 @@ def parse_apex(text, meta):
     stack = STACK_LINE.findall(text)
     # entry point: "<Trigger>: execution of <Event>", else the async class name, else the outermost frame's class
     outer = grab(r"^(?:Class|Trigger)\.([\w]+(?:\.[\w]+)?)", stack[-1]) if stack else None
-    d["apex_entry"] = grab(r"^\s*([\w.]+: execution of \w+)", text, re.M) or grab(
+    ou = re.search(r"by user/organization:\s*(005[a-zA-Z0-9]{12,15})/(00D[a-zA-Z0-9]{12,15})", text)
+    email = bool(ou) or bool(re.search(r"Failed to process (?:batch|Queueable job)|Apex script unhandled", text, re.I))
+    # In an email, "X: execution of ..." mid-line is a NESTED trigger inside a DML message, not the entry point.
+    mid = None if email else grab(r"\b(\w+(?:\.\w+)?: execution of (?:Before|After)\w+)", text)
+    d["apex_entry"] = grab(r"^\s*([\w.]+: execution of \w+)", text, re.M) or mid or grab(
         r"Failed to process (?:batch|Queueable job) for class '([\w.]+)'", text) or (
         outer.split(".")[0] if outer else None)
     m = re.search(r"caused by:\s*((?:System|[\w]+)\.[\w.]*Exception|[\w.]+Exception):\s*([^\n]+)", text)
     if not m:
         m = re.search(r"^\s*((?:System\.)?\w*Exception):\s*([^\n]+)", text, re.M)
     if m:
-        d["exception_code"], d["error_message"] = m.group(1), clean_message(m.group(2))
+        # On screen the stack follows the message on the same line: cut it off.
+        msg = re.split(r"\s*:?\s*(?:Class|Trigger)\.[\w.<>]+: line \d+", m.group(2))[0]
+        d["exception_code"], d["error_message"] = m.group(1), clean_message(msg)
         # "... first error: FIELD_CUSTOM_VALIDATION_EXCEPTION, <msg>: [Field]" -> the real status code
         full_msg = text[m.start(2):]
         dml = grab(r"first error:\s*([A-Z][A-Z0-9_]+)", full_msg) or (EXC_CODE.search(m.group(2)) or [None, None])[1]
@@ -248,11 +268,18 @@ def parse_apex(text, meta):
         d["exception_code"], d["error_message"] = find_exception(text)
     d["stack"] = stack
     d["stack_top"] = stack[0] if stack else None
-    ou = re.search(r"by user/organization:\s*(005[a-zA-Z0-9]{12,15})/(00D[a-zA-Z0-9]{12,15})", text)
     d["running_user_id"] = ou.group(1) if ou else None
     d["org_id"] = ou.group(2) if ou else None
     d["org"] = grab(r"Organization:\s*([^\n]+)", text)
-    trig = grab(r"^\s*(\w+): execution of (?:Before|After)\w+", text, re.M)
+    if not email and re.search(r"Apex trigger \w+ caused an unexpected exception|Review all error messages|"
+                               r"Error: Invalid Data", text, re.I):
+        d["source_channel"] = "ui"
+        d["note"] = ("The trigger error as the user saw it: no user, org or time. Ask who saw it, on which record, "
+                     "and when, and pass --user / --record-id / --time-utc.")
+    elif not ou:
+        d["note"] = "Apex text without the email's user/organization line: pass --user and --time-utc if you know them."
+    trig = grab(r"^\s*(\w+): execution of (?:Before|After)\w+", text, re.M) or (None if email else grab(
+        r"\b(\w+): execution of (?:Before|After)\w+", text))  # on screen it sits mid-line
     d["apex_trigger"] = trig
     d["trigger_event"] = grab(r": execution of (\w+)", text)
     # element = the top stack frame without line/column, so a line shift doesn't create a new signature
@@ -276,6 +303,59 @@ def parse_ui_message(text, meta):
     d["error_record_ids"] = ids_in(msg)
     d["note"] = ("A UI message names no record, user, element or time. Ask who saw it, on which record, and "
                  "when; the evidence script also infers them from matching FlowInterview rows.")
+    return d
+
+
+# ---------- screen flow fault (what a user sees when a screen flow fails) ----------
+def parse_screen_fault(text, meta):
+    d = OrderedDict(kind="ui_message", flow_label=None, flow_api_name=None, error_element=None,
+                    exception_code="FLOW_UNHANDLED_FAULT",
+                    error_message="An unhandled fault has occurred in this flow")
+    d["salesforce_error_id"] = grab(r"Error ID:\s*([^\n]+?)\s*$", text, re.M)
+    d["note"] = ("A screen flow's generic fault screen: it names no flow. Ask who saw it and when; the evidence "
+                 "script finds the flow from the user's FlowInterview errors.")
+    return d
+
+
+# ---------- a user's own description ----------
+URL_RECORD = re.compile(r"/lightning/r/(\w+)/([a-zA-Z0-9]{15}(?:[a-zA-Z0-9]{3})?)\b")
+ACCESS_WORDS = re.compile(r"insufficient (?:privileges|access)|(?:don.t|do not|doesn.t|does not) have (?:the )?"
+                          r"(?:level of )?(?:access|permission)|no access to|not authorized|INSUFFICIENT_ACCESS", re.I)
+
+
+def parse_user_report(text, meta):
+    """Free text: what a user said. Pull out what a script can trust; the agent asks for the rest."""
+    d = OrderedDict(kind="user_report", flow_label=None, flow_api_name=None, error_element=None)
+    url = URL_RECORD.search(text)
+    ids = [i for i in ids_in(text) if valid_sf_id(i)]
+    d["trigger_object"] = url.group(1) if url else None
+    records = [i for i in ids if not i.startswith("005")]
+    d["trigger_record_id"] = url.group(2) if url else (records[0] if len(records) == 1 else None)
+    quoted = re.findall(r"[%s]([^%s\n]{8,300})[%s]" % (QUOTES, QUOTES, QUOTES), text)  # double quotes only:
+    # a curly apostrophe (can’t, it’s) is not a quote
+    said = grab(r"(?:error|message)(?: saying| said| says|:)\s*['%s]?(.{8,300}?)(?:'?\s+(?:when|while|on|after)\s|"
+                r"[%s]|'\s|'$|\s+https?://|\n|$)" % (QUOTES, QUOTES), text, re.I)
+    # The reporter is a 005 Id outside the error text: one inside it ("cross-reference id: 005...") is a target.
+    outside = re.sub(r"[%s][^%s\n]*[%s]|cross-reference id:?\s*\w+" % (QUOTES, QUOTES, QUOTES), " ", text, flags=re.I)
+    users = [i for i in ids_in(outside) if i.startswith("005") and valid_sf_id(i)]
+    d["running_user_id"] = users[0] if len(users) == 1 else None
+    cross_ref = bool(re.search(r"cross.reference", text, re.I))
+    access = bool(ACCESS_WORDS.search(text)) and not cross_ref  # a cross-reference error comes from automation
+    code, msg = find_exception(text)
+    if code == "UNCLASSIFIED":
+        # Users and admins often type a code without the colon that follows it in Salesforce's own messages.
+        bare = grab(r"\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+){2,})\b", text)
+        code = bare or ("INSUFFICIENT_ACCESS" if access else "USER_REPORTED")
+        msg = grab(re.escape(bare) + r"[\s,:;-]*([^\n]{8,300})", text) if bare else None
+    d["exception_code"] = code
+    d["error_message"] = (quoted[0] if quoted else said or msg or " ".join(text.split())[:300]).strip()
+    d["message_candidates"] = list(OrderedDict.fromkeys(x.strip() for x in quoted + ([said] if said else [])))[:5]
+    d["access_issue"] = access or code in ("INSUFFICIENT_ACCESS", "INSUFFICIENT_ACCESS_OR_READONLY")
+    d["error_record_ids"] = [i for i in ids if i != d["trigger_record_id"] and not i.startswith("005")]
+    d["user_text"] = " ".join(text.split())[:1000]
+    d["note"] = ("A user's own description. Before the evidence run, get: which user, which record (a URL is "
+                 "enough), roughly when, and the exact message or a screenshot. With user + time, the evidence "
+                 "script finds the failure in FlowInterview.")
     return d
 
 
@@ -311,11 +391,14 @@ def classify(text):
     # System.NullPointerException"), so test them before the Apex patterns.
     if re.search(r"can.t save this record because the", text, re.I):
         return "ui_message"
+    if re.search(r"An unhandled fault has occurred (?:in|while processing) (?:this|the) flow", text, re.I):
+        return "screen_fault"
     if re.search(r"^\s*Flow:\s*\S", text, re.M) and re.search(r"^\s*Error:", text, re.M):
         return "fault_alert"
-    if re.search(r"^\s*caused by:\s*System\.|^\s*[\w.]+: execution of (Before|After)", text, re.I | re.M):
+    if re.search(r"^\s*caused by:\s*System\.|^\s*[\w.]+: execution of (Before|After)|Apex trigger \w+ caused an "
+                 r"unexpected exception|\b\w+: execution of (?:Before|After)\w+\s+caused by:", text, re.I | re.M):
         return "apex"
-    return "unknown"
+    return "user_report"
 
 
 # Several messages pasted together: split before each message header.
@@ -334,11 +417,17 @@ def split_messages(text):
     starts = [m.start() for m in MESSAGE_START.finditer(text)]
     if len(starts) <= 1 and "Flow error:" not in text and len(FAULT_ALERT_START.findall(text)) > 1:
         starts = [m.start() for m in FAULT_ALERT_START.finditer(text)]  # bare fault alerts, no subject lines
-    if len(starts) <= 1:
+    if not starts:
         return [text]
-    if text[:starts[0]].strip():
-        starts = [0] + starts
     parts, carry = [], ""
+    prefix = text[:starts[0]]
+    if prefix.strip():
+        # A user's note ("Dana got this:") is its own part. A bare subject line, a forwarded-message block or
+        # mail headers belong to the message they head.
+        if not _header_only(prefix) and classify(prefix) == "user_report":
+            parts.append(prefix)
+        else:
+            carry = prefix
     for s, e in zip(starts, starts[1:] + [len(text)]):
         chunk = carry + text[s:e]
         if _header_only(chunk):  # a Subject line or mail headers: keep them with the message they head
@@ -382,9 +471,10 @@ def parse_interviews(item):
             found = [parse_ui_message(part, meta)]
         elif kind == "fault_alert":
             found = [parse_fault_alert(part, meta)]
+        elif kind == "screen_fault":
+            found = [parse_screen_fault(part, meta)]
         else:
-            found = [OrderedDict(kind="unknown", exception_code="UNCLASSIFIED",
-                                 error_message=" ".join(part.split())[:300])]
+            found = [parse_user_report(part, meta)]
         rows += [_finish(r, meta) for r in found]
     return rows
 
@@ -425,11 +515,23 @@ def parse(item, signature=None, org_id=None):
     if not keys:
         raise SystemExit("not in this paste: %s %s\nfound: %s" % (signature or "", org_id or "", "; ".join(
             "%s (org %s)" % k for k in groups)))
-    real = [k for k in keys if not k[0].endswith("|UNCLASSIFIED")] or keys
-    main = max(real, key=lambda k: len(groups[k]))  # ties keep paste order
-    out = summarize(groups[main], len({r.get("message_index") for r in rows}))
+    real = [k for k in keys if groups[k][0]["kind"] != "user_report"] or keys
+    main = max(real, key=lambda k: (len(groups[k]), not k[0].startswith("?") and "|?|" not in k[0]))
+    counted = [r for r in rows if r["kind"] != "user_report"] or rows  # a user's note is not a message
+    out = summarize(groups[main], len({r.get("message_index") for r in counted}))
+    note_rows = [r for k, g in groups.items() if k != main for r in g if r["kind"] == "user_report"]
+    if note_rows:
+        out["user_note"] = " | ".join(r["user_text"] for r in note_rows)[:1000]  # what the user wrote around it
+        filled = []
+        for key in ("trigger_record_id", "trigger_object", "running_user_id"):
+            val = next((r.get(key) for r in note_rows if r.get(key)), None)
+            if val and not out.get(key):
+                out[key] = val
+                filled.append(key)
+        if filled:
+            out["from_user_note"] = filled
     out["other_signatures"] = [OrderedDict(signature=k[0], org_id=k[1] or None, interviews=len(g))
-                               for k, g in groups.items() if k != main]
+                               for k, g in groups.items() if k != main and g[0]["kind"] != "user_report"]
     if len({k[1] for k in groups if k[1]}) > 1:
         out["mixed_orgs_note"] = ("The paste holds errors from more than one org. This output covers org %s only; "
                                   "re-run with --org-id for the others, and point the evidence script at the "

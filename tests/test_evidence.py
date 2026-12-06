@@ -59,6 +59,8 @@ class FakeOrg:
                 return [{"QualifiedApiName": "Opportunity", "Label": "Opportunity"}]
             if "'001'" in s or "'Account'" in s:
                 return [{"QualifiedApiName": "Account", "Label": "Account"}]
+            if "'00T'" in s or "'Task'" in s:
+                return [{"QualifiedApiName": "Task", "Label": "Task"}]
             return []
         if "FROM User WHERE" in s:
             return [{"Id": USER, "Name": "Pat Admin", "Username": "pat@example.com", "IsActive": "Name =" not in s or True,
@@ -434,6 +436,248 @@ class TimeParsingTest(unittest.TestCase):
 
     def test_mail_header_date(self):
         self.assertEqual(ce.iso(ce.parse_time("Thu, 03 Dec 2026 17:58:02 +0000")), "2026-12-03T17:58:02Z")
+
+
+
+class ReportOrg(FakeOrg):
+    """FakeOrg plus the queries of the user-report path."""
+
+    def __init__(self, failures=None, users=None, assignments=None, perm_rows=None, **kw):
+        FakeOrg.__init__(self, **kw)
+        self.failures = failures if failures is not None else []
+        self.users = users  # None: FakeOrg's one user
+        self.assignments = assignments or []
+        self.perm_rows = perm_rows
+
+    def __call__(self, org, soql, tooling=False, all_rows=False):
+        s = soql
+        if "FROM FlowInterview" in s and "CreatedDate >=" in s:
+            self.seen.append(s)
+            rows = sorted(self.failures, key=lambda x: x["CreatedDate"])
+            return rows[::-1] if "DESC" in s else rows
+        if self.users is not None and "FROM User WHERE" in s and "Id = " not in s:
+            self.seen.append(s)
+            return self.users
+        if "FROM PermissionSetAssignment WHERE AssigneeId" in s and "ObjectPermissions" not in s:
+            self.seen.append(s)
+            return self.assignments
+        if "FROM ObjectPermissions" in s and self.perm_rows is not None:
+            self.seen.append(s)
+            return self.perm_rows
+        if "FROM FlowVersionView WHERE DurableId IN" in s:
+            self.seen.append(s)
+            return [{"DurableId": "301000000000002AAA", "FlowDefinitionViewId": "300000000000001AAA",
+                     "Label": LABEL, "VersionNumber": 2},
+                    {"DurableId": "301000000000009AAA", "FlowDefinitionViewId": "300000000000009AAA",
+                     "Label": "Case | New | Notify", "VersionNumber": 1}]
+        if "FROM FlowDefinitionView WHERE DurableId IN" in s:
+            self.seen.append(s)
+            return [{"DurableId": "300000000000001AAA", "ApiName": "Opp_Closed_Won_Update_Account",
+                     "ProcessType": "AutoLaunchedFlow", "TriggerObjectOrEventLabel": "Opportunity"},
+                    {"DurableId": "300000000000009AAA", "ApiName": "Case_New_Notify",
+                     "ProcessType": "AutoLaunchedFlow", "TriggerObjectOrEventLabel": "Case"}]
+        if "FROM ObjectPermissions" in s:
+            self.seen.append(s)
+            return [{"Parent": {"Label": "X", "IsOwnedByProfile": True, "Profile": {"Name": "Sales User"}},
+                     "PermissionsRead": True, "PermissionsEdit": False}]
+        if "InternalSharingModel" in s:
+            self.seen.append(s)
+            return [{"InternalSharingModel": "Private"}]
+        if "FROM UserRecordAccess" in s:
+            self.seen.append(s)
+            return [{"RecordId": "006000000000001AAA", "HasReadAccess": True, "HasEditAccess": False,
+                     "MaxAccessLevel": "Read"}]
+        return FakeOrg.__call__(self, org, soql, tooling, all_rows)
+
+
+def failure(created, version="301000000000002", element="Update_Account", code="FIELD_CUSTOM_VALIDATION_EXCEPTION",
+            msg="Industry is required for customers."):
+    return {"FlowVersionViewId": version, "InterviewLabel": "%s 12/3/2026" % LABEL, "CurrentElement": element,
+            "CreatedDate": created, "CreatedById": USER, "CreatedBy": {"Name": "Pat Admin"},
+            "Error": "This error occurred when the flow tried to update records: %s: %s" % (code, msg)}
+
+
+class UserReportEvidenceTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        os.environ["SF_RCA_DATA"] = self.tmp
+
+    def tearDown(self):
+        os.environ.pop("SF_RCA_DATA", None)
+        shutil.rmtree(self.tmp)
+
+    def report(self, **kw):
+        d = {"kind": "user_report", "exception_code": "USER_REPORTED", "flow_label": None, "flow_api_name": None,
+             "error_element": None, "error_message": "Industry is required for customers.",
+             "trigger_object": "Opportunity", "trigger_record_id": "006000000000001AAA",
+             "user_text": "I closed the deal and got an error saying Industry is required for customers.",
+             "access_issue": False, "signature": "?|?|USER_REPORTED"}
+        d.update(kw)
+        path = os.path.join(self.tmp, "report.json")
+        with open(path, "w") as f:
+            json.dump(d, f)
+        return path
+
+    def test_who_and_when_find_the_failure_and_its_verdict(self):
+        fails = [failure("2026-12-03T09:41:07.000+0000"),
+                 failure("2026-12-03T09:43:00.000+0000", version="301000000000009", element="Create_Task",
+                         code="INVALID_CROSS_REFERENCE_KEY", msg="owner cannot be blank")]
+        fake = ReportOrg(failures=fails, last_modified="2026-12-03T09:40:00.000+0000")
+        _, ev = run([self.report(), "--target-org", "demo", "--user-id", USER, "--time-utc", "2026-12-03T10:00:00Z"],
+                    fake)
+        uf = ev["user_failures"]
+        self.assertEqual(len(uf["failures"]), 2)
+        self.assertEqual(uf["picked"], 0)  # the one whose message matches what the user reported
+        self.assertEqual(ev["resolved_signature"],
+                         "Opp_Closed_Won_Update_Account|Update_Account|FIELD_CUSTOM_VALIDATION_EXCEPTION")
+        self.assertEqual(ev["time_anchor_utc"], "2026-12-03T09:41:07Z")  # the failure, not the reported time
+        self.assertIn("did NOT save", ev["trigger_record"]["edit_verdict"])
+        self.assertTrue(any("CreatedById = '%s'" % USER in q for q in fake.seen))
+
+    def test_several_failures_and_no_matching_message_pick_nothing(self):
+        fails = [failure("2026-12-03T09:41:07.000+0000"),
+                 failure("2026-12-03T09:43:00.000+0000", version="301000000000009", element="Create_Task",
+                         code="INVALID_CROSS_REFERENCE_KEY", msg="owner cannot be blank")]
+        _, ev = run([self.report(error_message="it broke", user_text="it broke"), "--target-org", "demo",
+                     "--user-id", USER, "--time-utc", "2026-12-03T10:00:00Z"], ReportOrg(failures=fails))
+        self.assertNotIn("picked", ev["user_failures"])
+        self.assertIn("ask the user which one", ev["user_failures"]["note"])
+        self.assertNotIn("resolved_signature", ev)
+
+    def test_missing_facts_become_questions(self):
+        _, ev = run([self.report(), "--target-org", "demo"], ReportOrg())
+        self.assertIn("the user (--user", ev["user_report_todo"])
+        self.assertIn("roughly when (--time-utc)", ev["user_report_todo"])
+        self.assertNotIn("user_failures", ev)
+
+    def test_validation_rule_found_from_the_users_words(self):
+        rules = [{"Id": "03d000000000002", "ValidationName": "Industry_Needed",
+                  "ErrorMessage": "Industry is required for customers.",
+                  "EntityDefinition": {"QualifiedApiName": "Account"}}]
+        path = self.report(error_message="no idea", message_candidates=[])
+        _, ev = run([path, "--target-org", "demo"], ReportOrg(rules=rules))
+        self.assertEqual([m["name"] for m in ev["validation_rules"]["matches"]], ["Industry_Needed"])
+
+    def test_access_report_checks_the_users_permissions_not_flows(self):
+        fake = ReportOrg()
+        path = self.report(exception_code="INSUFFICIENT_ACCESS", access_issue=True, error_message="Insufficient Privileges")
+        _, ev = run([path, "--target-org", "demo", "--user-id", USER, "--time-utc", "2026-12-03T10:00:00Z"], fake)
+        ua = ev["user_access"]
+        self.assertEqual(ua["object_permissions"]["Read"], ["profile Sales User"])
+        self.assertEqual(ua["object_permissions"]["Edit"], "NOT GRANTED")
+        self.assertEqual((ua["org_wide_default"], ua["record_access"]["MaxAccessLevel"]), ("Private", "Read"))
+        # A flow can also fail on access: the failure search still runs when the time is known.
+        self.assertTrue(any("FROM FlowInterview" in q and "CreatedDate >=" in q for q in fake.seen))
+        self.assertNotIn("roughly when", ev.get("user_report_todo") or "")  # access needs no time
+
+    def test_access_report_flags_session_sets_outdated_groups_and_objects_without_permissions(self):
+        fake = ReportOrg(perm_rows=[], assignments=[
+            {"PermissionSet": {"Label": "Deal Desk", "HasActivationRequired": True}, "PermissionSetGroup": None},
+            {"PermissionSet": {"Label": "g"}, "PermissionSetGroup": {"MasterLabel": "Sales Bundle",
+                                                                    "Status": "Outdated"}}])
+        path = self.report(exception_code="INSUFFICIENT_ACCESS", access_issue=True, trigger_object="Task",
+                           trigger_record_id="00T000000000001AAA", error_message="Insufficient Privileges")
+        _, ev = run([path, "--target-org", "demo", "--user-id", USER], fake)
+        ua = ev["user_access"]
+        self.assertIn("No ObjectPermissions rows", ua["object_permissions"])
+        self.assertTrue(any("session activation" in f for f in ua["assignment_flags"]))
+        self.assertTrue(any("Outdated" in f for f in ua["assignment_flags"]))
+
+    def test_unknown_user_is_reported_and_nothing_is_searched_or_picked(self):
+        fake = ReportOrg(users=[], failures=[failure("2026-12-03T09:41:07.000+0000")])
+        _, ev = run([self.report(), "--target-org", "demo", "--user", "Nobody Here", "--time-utc",
+                     "2026-12-03T10:00:00Z"], fake)
+        self.assertEqual(ev["user_lookup"]["candidates"], [])
+        self.assertNotIn("user_failures", ev)
+        self.assertNotIn("resolved_signature", ev)
+        self.assertIn("the user (--user", ev["user_report_todo"])
+
+    def test_ambiguous_user_lists_candidates(self):
+        two = [{"Id": USER, "Name": "Pat Admin", "Username": "a@example.com", "IsActive": True},
+               {"Id": "005000000000002AAA", "Name": "Pat Admin", "Username": "b@example.com", "IsActive": True}]
+        _, ev = run([self.report(), "--target-org", "demo", "--user", "Pat Admin", "--time-utc",
+                     "2026-12-03T10:00:00Z"], ReportOrg(users=two, failures=[failure("2026-12-03T09:41:07.000+0000")]))
+        self.assertEqual(len(ev["user_lookup"]["candidates"]), 2)
+        self.assertNotIn("user_failures", ev)
+
+    def test_one_active_user_among_namesakes_is_taken(self):
+        two = [{"Id": USER, "Name": "Pat Admin", "Username": "a@example.com", "IsActive": True},
+               {"Id": "005000000000002AAA", "Name": "Pat Admin", "Username": "b@example.com", "IsActive": False}]
+        _, ev = run([self.report(), "--target-org", "demo", "--user", "Pat Admin", "--time-utc",
+                     "2026-12-03T10:00:00Z"], ReportOrg(users=two, failures=[failure("2026-12-03T09:41:07.000+0000")]))
+        self.assertEqual(ev["user_failures"]["picked"], 0)
+        self.assertIn("only active one", ev["user_lookup"]["note"])
+
+    def test_without_a_user_a_fitting_failure_is_only_a_candidate(self):
+        _, ev = run([self.report(), "--target-org", "demo", "--time-utc", "2026-12-03T10:00:00Z"],
+                    ReportOrg(failures=[failure("2026-12-03T09:41:07.000+0000")]))
+        uf = ev["user_failures"]
+        self.assertNotIn("picked", uf)
+        self.assertEqual(uf["candidate"], 0)
+        self.assertEqual(uf["user_id"], "any user")
+        self.assertNotIn("resolved_signature", ev)
+
+    def test_a_single_failure_with_another_message_is_not_picked(self):
+        fails = [failure("2026-12-03T09:43:00.000+0000", version="301000000000009", element="Create_Task",
+                         code="INVALID_CROSS_REFERENCE_KEY", msg="owner cannot be blank")]
+        _, ev = run([self.report(), "--target-org", "demo", "--user-id", USER, "--time-utc",
+                     "2026-12-03T10:00:00Z"], ReportOrg(failures=fails))
+        uf = ev["user_failures"]
+        self.assertNotIn("picked", uf)
+        self.assertIs(uf["failures"][0]["match"]["message"], False)
+        self.assertIn("None of the 1 flow failure", uf["note"])
+
+    def test_the_picked_failure_gives_the_code_and_message(self):
+        _, ev = run([self.report(error_message=None, message_candidates=[], user_text="it broke when I closed it"),
+                     "--target-org", "demo", "--user-id", USER, "--time-utc", "2026-12-03T10:00:00Z"],
+                    ReportOrg(failures=[failure("2026-12-03T09:41:07.000+0000")]))
+        uf = ev["user_failures"]
+        self.assertEqual(uf["picked"], 0)
+        self.assertIn("only flow failure", uf["pick_basis"])
+        self.assertIn("by user and time, not by record", uf["caveat"])
+        self.assertEqual(ev["resolved_signature"],
+                         "Opp_Closed_Won_Update_Account|Update_Account|FIELD_CUSTOM_VALIDATION_EXCEPTION")
+        self.assertIn("found by user and time", ev["time_anchor_source"])
+
+    def test_truncated_window_picks_nothing(self):
+        import collect_evidence
+        old = collect_evidence.USER_FAILURE_LIMIT
+        collect_evidence.USER_FAILURE_LIMIT = 1
+        try:
+            _, ev = run([self.report(), "--target-org", "demo", "--user-id", USER, "--time-utc",
+                         "2026-12-03T10:00:00Z"], ReportOrg(failures=[failure("2026-12-03T09:41:07.000+0000")]))
+        finally:
+            collect_evidence.USER_FAILURE_LIMIT = old
+        uf = ev["user_failures"]
+        self.assertIn("truncated", uf)
+        self.assertNotIn("picked", uf)
+
+    def test_validation_rule_on_another_object_is_flagged(self):
+        rules = [{"Id": "03d000000000002", "ValidationName": "Industry_Needed",
+                  "ErrorMessage": "Industry is required for customers.",
+                  "EntityDefinition": {"QualifiedApiName": "Account"}}]
+        _, ev = run([self.report(), "--target-org", "demo"], ReportOrg(rules=rules))
+        self.assertIs(ev["validation_rules"]["matches"][0]["same_object_as_record"], False)
+
+    def test_on_screen_trigger_message_resolves_the_object_from_the_trigger(self):
+        class TrigOrg(ReportOrg):
+            def __call__(self, org, soql, tooling=False, all_rows=False):
+                if "TableEnumOrId FROM ApexTrigger WHERE Name = 'ContactTrigger'" in soql:
+                    self.seen.append(soql)
+                    return [{"TableEnumOrId": "Contact"}]
+                return ReportOrg.__call__(self, org, soql, tooling, all_rows)
+        fake = TrigOrg()
+        path = self.report(kind="apex", exception_code="System.NullPointerException", apex_trigger="ContactTrigger",
+                           trigger_object=None, trigger_record_id=None, stack=[], source_channel="ui")
+        _, ev = run([path, "--target-org", "demo"], fake)
+        self.assertEqual(ev["trigger_object"], "Contact")
+
+    def test_user_given_by_name(self):
+        fake = ReportOrg(failures=[failure("2026-12-03T09:41:07.000+0000")])
+        _, ev = run([self.report(), "--target-org", "demo", "--user", "Pat Admin", "--time-utc",
+                     "2026-12-03T10:00:00Z"], fake)
+        self.assertEqual(ev["running_user"]["id"], USER)
+        self.assertEqual(ev["user_failures"]["picked"], 0)
 
 
 if __name__ == "__main__":

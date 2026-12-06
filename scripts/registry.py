@@ -187,7 +187,16 @@ def _norm_time(t):
     return d.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def unresolved(signature):
+    """A signature with no flow or Apex entry ("?|?|CODE") would lump unrelated errors into one registry row."""
+    return (signature or "").split("|", 1)[0].strip() in ("", "?")
+
+
 def upsert(a):
+    if unresolved(a.signature):
+        raise SystemExit("Refusing signature %r: the source is unknown, so unrelated errors would share one row. "
+                         "Resolve the flow or Apex entry first, use VR:<Object>.<Rule>|-|<CODE> or "
+                         "ACCESS:<Object>|-|<CODE>, or log the run only." % a.signature)
     rows = read_table(reg_path(), REG_COLS)
     row = next((r for r in rows if r["Signature"] == a.signature), None)
     if row is None:
