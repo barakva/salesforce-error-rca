@@ -1,0 +1,14 @@
+{
+  "name": "salesforce-error-rca",
+  "owner": {
+    "name": "Barak Vanunu"
+  },
+  "description": "Salesforce admin skills for Claude Code: from a pasted error to a proven root cause.",
+  "plugins": [
+    {
+      "name": "salesforce-error-rca",
+      "source": "./",
+      "description": "Paste a Salesforce Flow or Apex error and get a root cause, evidence and a ranked fix. Read-only."
+    }
+  ]
+}

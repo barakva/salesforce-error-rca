@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Package xmlns="http://soap.sforce.com/2006/04/metadata">
+    <types>
+        <members>RcaDemoContactTrigger</members>
+        <name>ApexTrigger</name>
+    </types>
+    <types>
+        <members>RcaDemoContactHandler</members>
+        <name>ApexClass</name>
+    </types>
+    <types>
+        <members>RCA_Demo_Opp_Closed_Won_Update_Account</members>
+        <members>RCA_Demo_Case_New_Notify_Account_Owner</members>
+        <name>Flow</name>
+    </types>
+    <types>
+        <members>Account.RCA_Demo_Customer_Needs_Industry</members>
+        <name>ValidationRule</name>
+    </types>
+    <version>66.0</version>
+</Package>

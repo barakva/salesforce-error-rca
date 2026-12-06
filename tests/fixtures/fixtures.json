@@ -1,0 +1,322 @@
+[
+  {
+    "file": "flow-validation-email.txt",
+    "scenario": "1-validation-blocks-flow",
+    "kind": "flow_error_email",
+    "expected_signature": "RCA_Demo_Opp_Closed_Won_Update_Account|Update_Account_to_Customer|FIELD_CUSTOM_VALIDATION_EXCEPTION",
+    "flow": {
+      "api_name": "RCA_Demo_Opp_Closed_Won_Update_Account",
+      "label": "Opportunity | Closed Won | Update Account",
+      "flow_definition_id": "300fj00002uAZpeAAG",
+      "active_version_id": "301fj00002M5yykAAB",
+      "version_number": 1,
+      "api_version": 66,
+      "trigger": "RecordAfterSave, Opportunity, Update; StageName EqualTo 'Closed Won' AND StageName IsChanged true"
+    },
+    "validation_rule": {
+      "full_name": "Account.RCA_Demo_Customer_Needs_Industry",
+      "formula": "ISPICKVAL(Type, \"Customer - Direct\") && ISBLANK(TEXT(Industry))",
+      "error_message": "Industry is required for direct customers.",
+      "error_display_field": "Industry"
+    },
+    "trigger_object": "Opportunity",
+    "trigger_operation": "update",
+    "trigger_record_ids": [
+      "006fj00000RNwVCAA1"
+    ],
+    "related_record_ids": {
+      "Account": "001fj00002M5zDFAAZ"
+    },
+    "trigger_records_exist": true,
+    "trigger_record_state": "Exists. The update failed and rolled back: StageName is still 'Negotiation/Review', LastModifiedDate 2026-12-03T17:57:28Z (the create). Account still Type='Prospect', Industry=null.",
+    "org_id": "00Dfj00000rDpXeEAK",
+    "org_id_15": "00Dfj00000rDpXe",
+    "org_name": "yes",
+    "org_type": "Developer Edition",
+    "is_sandbox": false,
+    "org_alias": "rca-demo",
+    "running_user_id": "005fj00000Tqgs5AAB",
+    "running_user_id_15": "005fj00000Tqgs5",
+    "running_user_name": "Demo Admin",
+    "running_user_time_zone": "Europe/Helsinki",
+    "running_user_locale": "fi_FI",
+    "flow_interview": {
+      "row_exists": true,
+      "id": "0Fofj000006AheXCAS",
+      "name": "00000001",
+      "interview_label": "Opportunity | Closed Won | Update Account 3.12.2026, 19:57",
+      "current_element": "Update_Account_to_Customer",
+      "interview_status": "Error",
+      "error": "This error occurred when the flow tried to update records: FIELD_CUSTOM_VALIDATION_EXCEPTION: Industry is required for direct customers.. You can look up ExceptionCode values in the SOAP API Developer Guide.",
+      "guid": "39772d6e5f8656281098330fdfe31a23cf9acc5-7afd",
+      "flow_version_view_id": "301fj00002M5yyk",
+      "created_date_utc": "2026-12-03T17:57:37Z",
+      "created_by_id": "005fj00000Tqgs5AAB"
+    },
+    "other_flow_interview_rows_same_record": [
+      {
+        "id": "0Fofj000006Ahg9CAC",
+        "created_date_utc": "2026-12-03T17:57:38Z",
+        "guid": "50372b5f027d7306f7ff49d500131a23c869f26-48b4",
+        "note": "second identical attempt (same CLI update re-run with --json)"
+      },
+      {
+        "id": "0Fofj000006ApozCAC",
+        "created_date_utc": "2026-12-03T18:37:34Z",
+        "guid": "381147a8d6d677ba2169370b816f1a23d15f314-7592",
+        "interview_label": "Opportunity | Closed Won | Update Account 3.12.2026, 20:37",
+        "note": "third attempt via the UI API (PATCH /ui-api/records) to capture UI wording"
+      }
+    ],
+    "failure_time_utc": "2026-12-03T17:57:37Z",
+    "failure_time_user_tz": "3.12.2026, 19:57 (Europe/Helsinki)",
+    "cli_error_text": "We can't save this record because the “Opportunity | Closed Won | Update Account” process failed. Give your Salesforce admin these details. CANNOT_EXECUTE_FLOW_TRIGGER: This error occurred when the flow tried to update records: FIELD_CUSTOM_VALIDATION_EXCEPTION: Industry is required for direct customers.. You can look up ExceptionCode values in the SOAP API Developer Guide.",
+    "cli_error_code": "FIELD_CUSTOM_VALIDATION_EXCEPTION",
+    "synthetic_values": {
+      "salesforce_error_id": "1458263981-412087 (-1187296344) is synthetic: the API response for this error carried no Error ID",
+      "email_body": "constructed from the Salesforce template with real values; the real email went to the flow's last modifier and was not read",
+      "$Record__Prior_line": "included from the real template for update-triggered flows; not verified against a received email"
+    },
+    "true_root_cause": "The record-triggered flow RCA_Demo_Opp_Closed_Won_Update_Account runs after an Opportunity moves to Closed Won and updates the parent Account to Type = 'Customer - Direct'. The validation rule RCA_Demo_Customer_Needs_Industry rejects any Account with that Type and a blank Industry. The parent Account had no Industry, so the flow's Update Records element (Update_Account_to_Customer, no fault connector) failed, the flow failure made the Opportunity save fail, and the whole transaction rolled back. The two automations conflict: the flow writes a value the validation rule forbids for this data.",
+    "correct_fix": "Make the flow respect the rule instead of turning it off: add a Decision before Update_Account_to_Customer that checks {!$Record.Account.Industry} is not blank, and when it is blank skip the Type update and notify the owner (or create a Task) to fill Industry; also add a fault connector on the Update element so a rejected Account update logs the problem without blocking the Closed Won save. Clean data: fill Industry on the affected Accounts, then re-close the Opportunities. Do not deactivate or loosen the validation rule."
+  },
+  {
+    "file": "flow-validation-bulk-email.txt",
+    "scenario": "1-validation-blocks-flow-bulk",
+    "kind": "flow_error_email_bulk",
+    "expected_signature": "RCA_Demo_Opp_Closed_Won_Update_Account|Update_Account_to_Customer|FIELD_CUSTOM_VALIDATION_EXCEPTION",
+    "flow": {
+      "api_name": "RCA_Demo_Opp_Closed_Won_Update_Account",
+      "label": "Opportunity | Closed Won | Update Account",
+      "flow_definition_id": "300fj00002uAZpeAAG",
+      "active_version_id": "301fj00002M5yykAAB",
+      "version_number": 1,
+      "api_version": 66,
+      "trigger": "RecordAfterSave, Opportunity, Update; StageName EqualTo 'Closed Won' AND StageName IsChanged true"
+    },
+    "validation_rule": {
+      "full_name": "Account.RCA_Demo_Customer_Needs_Industry",
+      "formula": "ISPICKVAL(Type, \"Customer - Direct\") && ISBLANK(TEXT(Industry))",
+      "error_message": "Industry is required for direct customers.",
+      "error_display_field": "Industry"
+    },
+    "trigger_object": "Opportunity",
+    "trigger_operation": "update (Bulk API 2.0 job 750fj00000wnqLpAAI, 2 rows, 2 failed)",
+    "trigger_record_ids": [
+      "006fj00000RO7DhAAL",
+      "006fj00000RO7FJAA1"
+    ],
+    "related_record_ids": {
+      "Account": [
+        "001fj00002M5zzdAAB",
+        "001fj00002M2E2oAAF"
+      ]
+    },
+    "trigger_records_exist": true,
+    "trigger_record_state": "Both exist; both updates failed and rolled back: StageName still 'Negotiation/Review'. Both Accounts still Type='Prospect', Industry=null.",
+    "org_id": "00Dfj00000rDpXeEAK",
+    "org_id_15": "00Dfj00000rDpXe",
+    "org_name": "yes",
+    "org_type": "Developer Edition",
+    "is_sandbox": false,
+    "org_alias": "rca-demo",
+    "running_user_id": "005fj00000Tqgs5AAB",
+    "running_user_id_15": "005fj00000Tqgs5",
+    "running_user_name": "Demo Admin",
+    "running_user_time_zone": "Europe/Helsinki",
+    "running_user_locale": "fi_FI",
+    "flow_interview": {
+      "row_exists": true,
+      "rows_for_two_failed_records": 1,
+      "id": "0Fofj000006AhhlCAC",
+      "name": "00000003",
+      "interview_label": "Opportunity | Closed Won | Update Account 3.12.2026, 19:59",
+      "current_element": "Update_Account_to_Customer",
+      "interview_status": "Error",
+      "error": "This error occurred when the flow tried to update records: FIELD_CUSTOM_VALIDATION_EXCEPTION: Industry is required for direct customers.. You can look up ExceptionCode values in the SOAP API Developer Guide.---This error occurred when the flow tried to update records: FIELD_CUSTOM_VALIDATION_EXCEPTION: Industry is required for direct customers.. You can look up ExceptionCode values in the SOAP API Developer Guide.",
+      "guid": "241947a8d6d677ba2169370b816f1a23aefdafd-7e48",
+      "flow_version_view_id": "301fj00002M5yyk",
+      "created_date_utc": "2026-12-03T17:59:14Z",
+      "created_by_id": "005fj00000Tqgs5AAB",
+      "note": "The platform saved ONE FlowInterview row for the bulk batch; its Error field joins both failures with '---'."
+    },
+    "failure_time_utc": "2026-12-03T17:59:14Z",
+    "failure_time_user_tz": "3.12.2026, 19:59 (Europe/Helsinki)",
+    "bulk_failed_row_error": "FIELD_CUSTOM_VALIDATION_EXCEPTION:We can't save this record because the “Opportunity | Closed Won | Update Account” process failed. Give your Salesforce admin these details. CANNOT_EXECUTE_FLOW_TRIGGER: This error occurred when the flow tried to update records: FIELD_CUSTOM_VALIDATION_EXCEPTION: Industry is required for direct customers.. You can look up ExceptionCode values in the SOAP API Developer Guide.---This error occurred when the flow tried to update records: FIELD_CUSTOM_VALIDATION_EXCEPTION: Industry is required for direct customers.. You can look up ExceptionCode values in the SOAP API Developer Guide.:--",
+    "synthetic_values": {
+      "second_interview_guid": "242047a8d6d677ba2169370b816f1a23aefdb2c-31d9 is synthetic: only one FlowInterview row (first GUID, real) exists for the batch",
+      "salesforce_error_id": "1021657432-198344 (-725813097) is synthetic",
+      "email_body": "constructed from the template; the failure itself is a real bulk failure"
+    },
+    "true_root_cause": "The record-triggered flow RCA_Demo_Opp_Closed_Won_Update_Account runs after an Opportunity moves to Closed Won and updates the parent Account to Type = 'Customer - Direct'. The validation rule RCA_Demo_Customer_Needs_Industry rejects any Account with that Type and a blank Industry. The parent Account had no Industry, so the flow's Update Records element (Update_Account_to_Customer, no fault connector) failed, the flow failure made the Opportunity save fail, and the whole transaction rolled back. The two automations conflict: the flow writes a value the validation rule forbids for this data. Here two Opportunities closed in one Bulk API batch; the flow ran bulkified and both parent Accounts failed the rule.",
+    "correct_fix": "Make the flow respect the rule instead of turning it off: add a Decision before Update_Account_to_Customer that checks {!$Record.Account.Industry} is not blank, and when it is blank skip the Type update and notify the owner (or create a Task) to fill Industry; also add a fault connector on the Update element so a rejected Account update logs the problem without blocking the Closed Won save. Clean data: fill Industry on the affected Accounts, then re-close the Opportunities. Do not deactivate or loosen the validation rule."
+  },
+  {
+    "file": "flow-validation-ui-message.txt",
+    "scenario": "1-validation-blocks-flow-ui",
+    "kind": "ui_save_error",
+    "expected_signature": "RCA_Demo_Opp_Closed_Won_Update_Account|Update_Account_to_Customer|FIELD_CUSTOM_VALIDATION_EXCEPTION",
+    "signature_note": "The UI message names the flow LABEL and the exception code but not the API name or the element; resolve label -> API name via FlowDefinitionView.Label.",
+    "flow": {
+      "api_name": "RCA_Demo_Opp_Closed_Won_Update_Account",
+      "label": "Opportunity | Closed Won | Update Account",
+      "flow_definition_id": "300fj00002uAZpeAAG",
+      "active_version_id": "301fj00002M5yykAAB",
+      "version_number": 1,
+      "api_version": 66,
+      "trigger": "RecordAfterSave, Opportunity, Update; StageName EqualTo 'Closed Won' AND StageName IsChanged true"
+    },
+    "validation_rule": {
+      "full_name": "Account.RCA_Demo_Customer_Needs_Industry",
+      "formula": "ISPICKVAL(Type, \"Customer - Direct\") && ISBLANK(TEXT(Industry))",
+      "error_message": "Industry is required for direct customers.",
+      "error_display_field": "Industry"
+    },
+    "trigger_object": "Opportunity",
+    "trigger_operation": "update",
+    "trigger_record_ids": [
+      "006fj00000RNwVCAA1"
+    ],
+    "trigger_records_exist": true,
+    "trigger_record_state": "Exists; StageName unchanged ('Negotiation/Review').",
+    "org_id": "00Dfj00000rDpXeEAK",
+    "org_id_15": "00Dfj00000rDpXe",
+    "org_name": "yes",
+    "org_type": "Developer Edition",
+    "is_sandbox": false,
+    "org_alias": "rca-demo",
+    "running_user_id": "005fj00000Tqgs5AAB",
+    "running_user_id_15": "005fj00000Tqgs5",
+    "running_user_name": "Demo Admin",
+    "running_user_time_zone": "Europe/Helsinki",
+    "running_user_locale": "fi_FI",
+    "flow_interview": {
+      "row_exists": true,
+      "id": "0Fofj000006ApozCAC",
+      "name": "00000005",
+      "interview_label": "Opportunity | Closed Won | Update Account 3.12.2026, 20:37",
+      "current_element": "Update_Account_to_Customer",
+      "interview_status": "Error",
+      "error": "This error occurred when the flow tried to update records: FIELD_CUSTOM_VALIDATION_EXCEPTION: Industry is required for direct customers.. You can look up ExceptionCode values in the SOAP API Developer Guide.",
+      "guid": "381147a8d6d677ba2169370b816f1a23d15f314-7592",
+      "created_date_utc": "2026-12-03T18:37:34Z",
+      "created_by_id": "005fj00000Tqgs5AAB"
+    },
+    "failure_time_utc": "2026-12-03T18:37:34Z",
+    "provenance": "Real text. Same message from REST (sf data update record) and from the Lightning UI API (PATCH /services/data/v66.0/ui-api/records/006fj00000RNwVCAA1, which wrapped it under 'An error occurred while trying to update the record. Please try again.' and HTML-encoded the apostrophe as &#39;). It contains 'CANNOT_EXECUTE_FLOW_TRIGGER:' and has NO 'Error ID' for this validation-rule failure.",
+    "true_root_cause": "The record-triggered flow RCA_Demo_Opp_Closed_Won_Update_Account runs after an Opportunity moves to Closed Won and updates the parent Account to Type = 'Customer - Direct'. The validation rule RCA_Demo_Customer_Needs_Industry rejects any Account with that Type and a blank Industry. The parent Account had no Industry, so the flow's Update Records element (Update_Account_to_Customer, no fault connector) failed, the flow failure made the Opportunity save fail, and the whole transaction rolled back. The two automations conflict: the flow writes a value the validation rule forbids for this data.",
+    "correct_fix": "Make the flow respect the rule instead of turning it off: add a Decision before Update_Account_to_Customer that checks {!$Record.Account.Industry} is not blank, and when it is blank skip the Type update and notify the owner (or create a Task) to fill Industry; also add a fault connector on the Update element so a rejected Account update logs the problem without blocking the Closed Won save. Clean data: fill Industry on the affected Accounts, then re-close the Opportunities. Do not deactivate or loosen the validation rule."
+  },
+  {
+    "file": "flow-null-email.txt",
+    "scenario": "2-null-get-records-result",
+    "kind": "flow_error_email",
+    "expected_signature": "RCA_Demo_Case_New_Notify_Account_Owner|Create_Task_for_Account_Owner|INVALID_CROSS_REFERENCE_KEY",
+    "flow": {
+      "api_name": "RCA_Demo_Case_New_Notify_Account_Owner",
+      "label": "Case | New | Notify Account Owner",
+      "flow_definition_id": "300fj00002uAZpdAAG",
+      "active_version_id": "301fj00002M52y1AAB",
+      "version_number": 2,
+      "api_version": 66,
+      "obsolete_versions": [
+        {
+          "version_number": 1,
+          "id": "301fj00002M5yyjAAB",
+          "note": "v1 read $Record.Account.Owner.Email in an Update Records; a Case without Account saved fine (null-safe traversal), so v2 replaced it"
+        }
+      ],
+      "trigger": "RecordAfterSave, Case, Create"
+    },
+    "trigger_object": "Case",
+    "trigger_operation": "insert",
+    "trigger_record_ids": [
+      "500fj00002uAanRAAS"
+    ],
+    "trigger_record_id_synthetic": true,
+    "trigger_records_exist": false,
+    "trigger_record_state": "Never committed: the insert failed and rolled back, so no Id was returned. 500fj00002uAanRAAS is a synthetic, format-valid Id (verified absent in the org). Note: Case 500fj00002uAalhAAC ('RCA Demo - Printer offline', no Account) DOES exist; it was created by flow v1, which did not fail.",
+    "org_id": "00Dfj00000rDpXeEAK",
+    "org_id_15": "00Dfj00000rDpXe",
+    "org_name": "yes",
+    "org_type": "Developer Edition",
+    "is_sandbox": false,
+    "org_alias": "rca-demo",
+    "running_user_id": "005fj00000Tqgs5AAB",
+    "running_user_id_15": "005fj00000Tqgs5",
+    "running_user_name": "Demo Admin",
+    "running_user_time_zone": "Europe/Helsinki",
+    "running_user_locale": "fi_FI",
+    "flow_interview": {
+      "row_exists": true,
+      "id": "0Fofj000006AhkzCAC",
+      "name": "00000004",
+      "interview_label": "Case | New | Notify Account Owner 3.12.2026, 20:04",
+      "current_element": "Create_Task_for_Account_Owner",
+      "interview_status": "Error",
+      "error": "This error occurred when the flow tried to create records: INVALID_CROSS_REFERENCE_KEY: Assigned To ID: owner cannot be blank. You can look up ExceptionCode values in the SOAP API Developer Guide.",
+      "guid": "7539d43b6cbf29247d3e109393601a23b234844-200f",
+      "flow_version_view_id": "301fj00002M52y1",
+      "created_date_utc": "2026-12-03T18:04:49Z",
+      "created_by_id": "005fj00000Tqgs5AAB"
+    },
+    "failure_time_utc": "2026-12-03T18:04:49Z",
+    "failure_time_user_tz": "3.12.2026, 20:04 (Europe/Helsinki)",
+    "cli_error_text": "We can't save this record because the “Case | New | Notify Account Owner” process failed. Give your Salesforce admin these details. CANNOT_EXECUTE_FLOW_TRIGGER: This error occurred when the flow tried to create records: INVALID_CROSS_REFERENCE_KEY: Assigned To ID: owner cannot be blank. You can look up ExceptionCode values in the SOAP API Developer Guide. Error ID: 1696231860-635982 (-1912703564)",
+    "cli_error_code": "INVALID_CROSS_REFERENCE_KEY",
+    "salesforce_error_id": "1696231860-635982 (-1912703564) (real, from the API response)",
+    "synthetic_values": {
+      "$Record_id": "500fj00002uAanRAAS is synthetic",
+      "email_body": "constructed from the template with real values; element trace wording for Get Records/Create Records not verified against a received email"
+    },
+    "true_root_cause": "The record-triggered flow RCA_Demo_Case_New_Notify_Account_Owner (v2) runs when a Case is created. Its Get Records element Get_Account looks up the Account by {!$Record.AccountId}. The new Case had no Account, so Get_Account found nothing and its output stayed null. The next element, Create_Task_for_Account_Owner, sets Task.OwnerId = {!Get_Account.OwnerId}; that resolved to null, and the platform rejected the Task with INVALID_CROSS_REFERENCE_KEY 'Assigned To ID: owner cannot be blank'. The flow has no null check and no fault path, so the Case insert failed and rolled back.",
+    "correct_fix": "Guard the null: set the start condition to AccountId Is Null = false (so the flow only runs for Cases with an Account), or add a Decision after Get_Account that checks {!Get_Account} Is Null and skips the Task (or assigns it to a queue or the Case owner) when no Account is found. Add a fault connector on the Create element so a Task failure never blocks Case creation. No data fix is needed; the failed Cases must be re-submitted by the user or channel that created them."
+  },
+  {
+    "file": "apex-npe-email.txt",
+    "scenario": "3-apex-trigger-npe",
+    "kind": "apex_exception_email",
+    "expected_signature": "RcaDemoContactTrigger: execution of BeforeInsert|Class.RcaDemoContactHandler.stamp: line 7, column 1|System.NullPointerException",
+    "apex": {
+      "trigger": "RcaDemoContactTrigger (Contact, before insert)",
+      "class": "RcaDemoContactHandler",
+      "method": "stamp",
+      "failing_line": 7,
+      "failing_code": "c.Description = 'Account: ' + accounts.get(c.AccountId).Name;",
+      "trigger_line": 2,
+      "api_version": 66
+    },
+    "trigger_object": "Contact",
+    "trigger_operation": "insert",
+    "trigger_record_ids": [
+      "003fj00001xwE3TAAU"
+    ],
+    "trigger_record_id_synthetic": true,
+    "trigger_records_exist": false,
+    "trigger_record_state": "Never committed: the insert failed (CANNOT_INSERT_UPDATE_ACTIVATE_ENTITY). 003fj00001xwE3TAAU is synthetic and verified absent. The Apex email does not show a record Id.",
+    "org_id": "00Dfj00000rDpXeEAK",
+    "org_id_15": "00Dfj00000rDpXe",
+    "org_name": "yes",
+    "org_type": "Developer Edition",
+    "is_sandbox": false,
+    "org_alias": "rca-demo",
+    "running_user_id": "005fj00000Tqgs5AAB",
+    "running_user_id_15": "005fj00000Tqgs5",
+    "running_user_name": "Demo Admin",
+    "running_user_time_zone": "Europe/Helsinki",
+    "running_user_locale": "fi_FI",
+    "flow_interview": {
+      "row_exists": false,
+      "note": "Apex trigger failures create no FlowInterview row."
+    },
+    "failure_time_utc": "2026-12-03T18:04:27Z",
+    "failure_time_note": "client-side window 18:04:26Z-18:04:29Z; no server-side timestamp exists (no record, no FlowInterview row)",
+    "cli_error_code": "CANNOT_INSERT_UPDATE_ACTIVATE_ENTITY",
+    "cli_error_text": "RcaDemoContactTrigger: execution of BeforeInsert\n\ncaused by: System.NullPointerException: Attempt to de-reference a null object\n\nClass.RcaDemoContactHandler.stamp: line 7, column 1\nTrigger.RcaDemoContactTrigger: line 2, column 1",
+    "synthetic_values": {
+      "email_body": "the CLI error text is real; the first line 'Apex script unhandled trigger exception by user/organization' was added from the template with the real 15-char user and org Ids"
+    },
+    "true_root_cause": "RcaDemoContactTrigger calls RcaDemoContactHandler.stamp before insert. stamp queries Accounts by the Contacts' AccountIds into a map, then reads accounts.get(c.AccountId).Name with no null check. The Contact had no AccountId, so the map lookup returned null and dereferencing .Name threw System.NullPointerException at line 7. The unhandled exception failed the whole insert.",
+    "correct_fix": "Guard the lookup in the handler: skip Contacts with a blank AccountId (or with no matching Account in the map) before reading .Name, e.g. Account a = accounts.get(c.AccountId); if (a != null) { c.Description = 'Account: ' + a.Name; }. Add a test that inserts a Contact without an Account and a bulk test (200+ Contacts, mixed). Deploy through the normal pipeline."
+  }
+]

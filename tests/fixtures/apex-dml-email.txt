@@ -1,0 +1,7 @@
+Apex script unhandled exception by user/organization: 005fj00000Tqgs5/00Dfj00000rDpXe
+
+Failed to process Queueable job for class 'RcaDemoAccountSync' for job ID 707000000000001.
+
+caused by: System.DmlException: Update failed. First exception on row 0 with id 001fj00002M5zDFAAZ; first error: FIELD_CUSTOM_VALIDATION_EXCEPTION, Industry is required for direct customers.: [Industry]
+
+Class.RcaDemoAccountSync.execute: line 12, column 1

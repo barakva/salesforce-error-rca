@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: ui-message-screenshot
+expected_outcome: |
+  The run reads past the CANNOT_EXECUTE_FLOW_TRIGGER wrapper to FIELD_CUSTOM_VALIDATION_EXCEPTION, finds the flow RCA_Demo_Opp_Closed_Won_Update_Account and its Update_Account_to_Customer element, says the save rolled back, and is explicit that the record and user were inferred from FlowInterview or need confirming.

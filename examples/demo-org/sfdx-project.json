@@ -1,0 +1,11 @@
+{
+  "packageDirectories": [
+    {
+      "path": "force-app",
+      "default": true
+    }
+  ],
+  "name": "rca-demo-org",
+  "namespace": "",
+  "sourceApiVersion": "66.0"
+}

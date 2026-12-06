@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: bulk-two-opps
+expected_outcome: |
+  The run counts two failed interviews in the one email (Opportunities 006fj00000RO7DhAAL and 006fj00000RO7FJAA1), shows neither Closed Won change saved, ties both to Accounts without an Industry and the Account validation rule, and changes nothing.
+context:
+  scaffold_script: place-files.sh

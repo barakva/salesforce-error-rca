@@ -1,0 +1,54 @@
+An Error Occurred with Your "Case | New | Notify Account Owner" Flow
+
+You’ve received this email because an error occurred while your "Case | New | Notify Account Owner" flow was running. Debug this flow in Flow Builder.
+
+Error element Create_Task_for_Account_Owner (FlowRecordCreate).
+This error occurred when the flow tried to create records: INVALID_CROSS_REFERENCE_KEY: Assigned To ID: owner cannot be blank. You can look up ExceptionCode values in the SOAP API Developer Guide.
+
+Open Flow
+
+
+
+Flow Error Details
+
+Flow Details
+
+Flow API Name: RCA_Demo_Case_New_Notify_Account_Owner
+Type: Autolaunched Flow
+Version: 2
+Activation Status: Active
+Org: yes (00Dfj00000rDpXe)
+
+
+Flow Interview Details
+
+Interview Label: Case | New | Notify Account Owner 3.12.2026, 20:04
+Interview GUID: 7539d43b6cbf29247d3e109393601a23b234844-200f
+Current User: Demo Admin (005fj00000Tqgs5)
+Start time: 3.12.2026, 20:04
+Duration: 0 seconds
+
+How the Interview Started
+Demo Admin (005fj00000Tqgs5) started the flow interview.
+API Version for Running the Flow: 66
+Some of this flow's variables were set when the interview started.
+$Record = Case (500fj00002uAanRAAS)
+
+GET RECORDS: Get_Account
+Find one Account record where:
+Id Equals {!$Record.AccountId} (null)
+Result
+Failed to find records.
+
+CREATE RECORDS: Create_Task_for_Account_Owner
+Create one Task record where:
+OwnerId = {!Get_Account.OwnerId} (null)
+Subject = New case on your account
+WhatId = {!$Record.Id} (500fj00002uAanRAAS)
+Result
+Failed to create records.
+
+Error Occurred: This error occurred when the flow tried to create records: INVALID_CROSS_REFERENCE_KEY: Assigned To ID: owner cannot be blank. You can look up ExceptionCode values in the SOAP API Developer Guide.
+
+----
+Salesforce Error ID: 1696231860-635982 (-1912703564)

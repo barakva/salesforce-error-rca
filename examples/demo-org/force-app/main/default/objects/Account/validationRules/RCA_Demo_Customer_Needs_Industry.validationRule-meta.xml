@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ValidationRule xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>RCA_Demo_Customer_Needs_Industry</fullName>
+    <active>true</active>
+    <description>RCA demo: a direct customer must have an Industry.</description>
+    <errorConditionFormula>ISPICKVAL(Type, &quot;Customer - Direct&quot;) &amp;&amp; ISBLANK(TEXT(Industry))</errorConditionFormula>
+    <errorDisplayField>Industry</errorDisplayField>
+    <errorMessage>Industry is required for direct customers.</errorMessage>
+</ValidationRule>

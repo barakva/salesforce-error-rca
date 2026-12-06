@@ -1,0 +1,27 @@
+name: Bug
+description: A script crashed, misparsed an error, or reached a wrong verdict.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Don't paste raw error emails or evidence JSON.** They hold org Ids, record Ids, user names and hostnames, and this repo is public. Replace every Id with a placeholder (`006XXXXXXXXXXXXXXX`), and every name with a made-up one.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: input
+    attributes:
+      label: The anonymized input
+      description: The error text (anonymized), or the shape of it. Say which message type it is (Flow email, Apex email, UI message, fault alert).
+      render: text
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Skill version, `python3 --version`, `sf --version`, OS
+    validations:
+      required: true

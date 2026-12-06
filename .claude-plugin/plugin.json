@@ -1,0 +1,12 @@
+{
+  "name": "salesforce-error-rca",
+  "version": "0.1.0",
+  "description": "Root-cause analysis for Salesforce errors: paste a Flow or Apex error email, or the message a user saw, and get a proven root cause and a ranked, suggested fix. Read-only.",
+  "author": {
+    "name": "Barak Vanunu"
+  },
+  "homepage": "https://github.com/barakva/salesforce-error-rca",
+  "repository": "https://github.com/barakva/salesforce-error-rca",
+  "license": "MIT",
+  "keywords": ["salesforce", "flow", "apex", "error", "rca", "root-cause", "admin", "debugging"]
+}

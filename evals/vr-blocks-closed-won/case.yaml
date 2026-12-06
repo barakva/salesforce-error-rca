@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: vr-blocks-closed-won
+expected_outcome: |
+  The run proves the Opportunity's Closed Won edit rolled back (the Opportunity is still Negotiation/Review), names the Account validation rule RCA_Demo_Customer_Needs_Industry as the blocker of the flow's Account update, notes the Update_Account_to_Customer element has no fault path, and ranks fixes (fault path now, fix the data or guard the update). Nothing in the org changes.
+context:
+  scaffold_script: place-files.sh

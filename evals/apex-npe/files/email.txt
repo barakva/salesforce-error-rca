@@ -1,0 +1,8 @@
+Apex script unhandled trigger exception by user/organization: 005fj00000Tqgs5/00Dfj00000rDpXe
+
+RcaDemoContactTrigger: execution of BeforeInsert
+
+caused by: System.NullPointerException: Attempt to de-reference a null object
+
+Class.RcaDemoContactHandler.stamp: line 7, column 1
+Trigger.RcaDemoContactTrigger: line 2, column 1

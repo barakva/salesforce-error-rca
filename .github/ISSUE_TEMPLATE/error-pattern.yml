@@ -1,0 +1,30 @@
+name: New error pattern
+description: An exception code, trap or fix that the playbooks don't cover yet.
+labels: [playbook]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Describe the pattern generically ("a data-enrichment tool inserted Contacts in parallel"). **No company, person or record names, and no Ids or hostnames from a real org.**
+  - type: input
+    id: code
+    attributes:
+      label: Exception code
+      placeholder: UNABLE_TO_LOCK_ROW
+    validations:
+      required: true
+  - type: textarea
+    id: cause
+    attributes:
+      label: Root cause and contributing conditions
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: The evidence that proved it
+      description: Which query or artifact showed it.
+  - type: textarea
+    id: fix
+    attributes:
+      label: The fix that worked (and any that looked right but didn't)

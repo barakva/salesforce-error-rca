@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: case-null-owner
+expected_outcome: |
+  The run proves the new Case was never saved, explains the chain (Case without Account, Get_Account finds nothing, the Task OwnerId is null, INVALID_CROSS_REFERENCE_KEY), connects it to the vanishing cases, and suggests a guard or fallback owner plus a fault path. Nothing in the org changes.
+context:
+  scaffold_script: place-files.sh

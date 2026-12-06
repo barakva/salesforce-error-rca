@@ -1,0 +1,49 @@
+An Error Occurred with Your "Opportunity | Closed Won | Update Account" Flow
+
+You’ve received this email because an error occurred while your "Opportunity | Closed Won | Update Account" flow was running. Debug this flow in Flow Builder.
+
+Error element Update_Account_to_Customer (FlowRecordUpdate).
+This error occurred when the flow tried to update records: FIELD_CUSTOM_VALIDATION_EXCEPTION: Industry is required for direct customers.. You can look up ExceptionCode values in the SOAP API Developer Guide.
+
+Open Flow
+
+
+
+Flow Error Details
+
+Flow Details
+
+Flow API Name: RCA_Demo_Opp_Closed_Won_Update_Account
+Type: Autolaunched Flow
+Version: 1
+Activation Status: Active
+Org: yes (00Dfj00000rDpXe)
+
+
+Flow Interview Details
+
+Interview Label: Opportunity | Closed Won | Update Account 3.12.2026, 19:57
+Interview GUID: 39772d6e5f8656281098330fdfe31a23cf9acc5-7afd
+Current User: Demo Admin (005fj00000Tqgs5)
+Start time: 3.12.2026, 19:57
+Duration: 0 seconds
+
+How the Interview Started
+Demo Admin (005fj00000Tqgs5) started the flow interview.
+API Version for Running the Flow: 66
+Some of this flow's variables were set when the interview started.
+$Record = Opportunity (006fj00000RNwVCAA1)
+$Record__Prior = Opportunity (006fj00000RNwVCAA1)
+
+UPDATE RECORDS: Update_Account_to_Customer
+Find all Account records where:
+Id Equals {!$Record.AccountId} (001fj00002M5zDFAAZ)
+Update the records’ field values.
+Type = Customer - Direct
+Result
+Failed to update records.
+
+Error Occurred: This error occurred when the flow tried to update records: FIELD_CUSTOM_VALIDATION_EXCEPTION: Industry is required for direct customers.. You can look up ExceptionCode values in the SOAP API Developer Guide.
+
+----
+Salesforce Error ID: 1458263981-412087 (-1187296344)

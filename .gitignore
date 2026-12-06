@@ -1,0 +1,10 @@
+# RCA output names records and users: never commit it
+sf-error-rca-data/
+*-workspace/
+evals/results/
+__pycache__/
+*.pyc
+.DS_Store
+# demo org (sfdx) local state
+examples/demo-org/.sf/
+examples/demo-org/.sfdx/

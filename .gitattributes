@@ -1,0 +1,3 @@
+# Keep LF everywhere: shell scripts break with CRLF, and tests parse files by line.
+* text=auto eol=lf
+*.png binary

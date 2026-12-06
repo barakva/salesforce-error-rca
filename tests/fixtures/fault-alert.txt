@@ -1,0 +1,8 @@
+Subject: Flow error: Opp Closed Won Update Account
+
+Flow: Opportunity | Closed Won | Update Account
+Flow API Name: RCA_Demo_Opp_Closed_Won_Update_Account
+Element: Update_Account_to_Customer
+Opportunity: 006fj00000RNwVCAA1
+Account: 001fj00002M5zDFAAZ
+Error: This error occurred when the flow tried to update records: FIELD_CUSTOM_VALIDATION_EXCEPTION: Industry is required for direct customers.. You can look up ExceptionCode values in the SOAP API Developer Guide.

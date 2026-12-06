@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: apex-npe
+expected_outcome: |
+  The run reads the class body, points at RcaDemoContactHandler line 7 (accounts.get(c.AccountId).Name), explains it is null for a Contact without an Account, says the Contact insert failed, and suggests a null check plus a test. Nothing in the org changes.
+context:
+  scaffold_script: place-files.sh
